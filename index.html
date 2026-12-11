@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mine the Void</title>
+<link rel="stylesheet" href="style.css">
+<script src="game.js" defer></script>
+</head>
+<body>
+<header><div class="brand"><span>◈</span> MINE THE VOID</div><button id="reset">Restart</button></header>
+<main>
+  <section class="intro">
+    <div><h1>Mine the world.</h1><p>Clear every black pixel to open the next field.</p></div>
+    <dl><div><dt>Pixels</dt><dd id="pixels">0</dd></div><div><dt>Charge</dt><dd id="charge">0</dd></div><div><dt>Revealed</dt><dd id="cleared">0%</dd></div></dl>
+  </section>
+  <div class="arena">
+    <canvas id="field" width="900" height="540" tabindex="0" aria-label="Mining field. Pick a launch point, drag to aim, and release to fire. Use WASD to move, left and right arrows to aim, and Space to fire."></canvas>
+    <div class="hud"><span id="status" role="status">Field 1</span><span id="shot">● Ready</span></div>
+    <div class="zoom-controls" aria-label="Camera zoom">
+      <button id="zoom-out" aria-label="Zoom out">−</button>
+      <button id="zoom-in" aria-label="Zoom in">+</button>
+    </div>
+  </div>
+  <footer>
+    <div class="modes" aria-label="Shot type">
+      <button data-mode="0" aria-pressed="true"><i></i> Pulse <small>Free</small></button>
+      <button data-mode="1" aria-pressed="false"><i></i> Nova <small>12 charge</small></button>
+      <button data-mode="2" aria-pressed="false"><i></i> Phase <small>22 charge</small></button>
+    </div>
+    <p>Click or tap to fire · Drag to aim · WASD, ← →, Space</p>
+  </footer>
+  <section class="upgrade-shop" aria-label="Upgrades">
+    <div><h2>Upgrades</h2><p><output id="points">0</output> treasure points</p></div>
+    <div class="modes">
+      <button data-upgrade="speed" disabled>Ball speed <small>Lv 0 · 1 point</small></button>
+      <button data-upgrade="rate" disabled>Fire rate <small>Lv 0 · 1 point</small></button>
+      <button data-upgrade="life" disabled aria-label="Ball life, adds six seconds per level">Ball life <small>Lv 0 · 1 point</small></button>
+    </div>
+  </section>
+</main>
+</body>
+</html>
