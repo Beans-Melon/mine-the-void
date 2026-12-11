@@ -174,34 +174,33 @@ test('cooldown throttles shots, life upgrades extend active balls, and expired b
   assert.equal(world.balls.length, 0);
 });
 
-test('the radial web prices ranks progressively and refunds purchased ranks', () => {
+test('the radial web offers the original skills and refunds flat-price purchases', () => {
   const world = new MineWorld();
-  const branches = new Set(SKILL_NODES.map(node => node.branch));
-  assert.equal(branches.size, 8);
-  assert.equal(new Set(SKILL_NODES.map(node => node.id)).size, 160);
-  for (const branch of branches) {
-    const nodes = SKILL_NODES.filter(node => node.branch === branch);
-    assert.equal(nodes.length, 20);
-    assert.equal(nodes.filter(node => node.tier === 'CAPSTONE').length, 1);
-    assert.equal(nodes.filter(node => node.maxRank === Infinity).length, 1);
-  }
+  assert.equal(new Set(SKILL_NODES.map(node => node.branch)).size, 4);
+  assert.equal(SKILL_NODES.length, 16);
   world.points = 100;
   assert.equal(world.buy('superball_alloy'), false);
   assert.ok(world.buy('velocity_coil', true));
   assert.equal(world.ranks.velocity_coil, 5);
-  assert.equal(world.points, 91);
-  assert.equal(world.buy('velocity_coil'), false);
+  assert.equal(world.speed, 720);
+  assert.equal(world.points, 95);
   assert.ok(world.buy('superball_alloy'));
-  assert.ok(world.buy('ricochet_amplifier'));
-  const source = SKILL_NODES.find(node => node.branch === 'KINETIC' && node.bridge);
-  for (const id of source.prerequisites) assert.ok(world.buy(id));
-  assert.ok(world.buy(source.id));
-  const bridge = source.bridge;
-  assert.ok(bridge && world.buy(bridge));
-  const spent = 100 - world.points;
-  assert.equal(world.respec(), spent);
+  assert.equal(world.respec(), 6);
   assert.equal(world.points, 100);
-  assert.equal(world.speed, 450);
+});
+
+test('expanded-web saves retain original ranks and refund retired skills', () => {
+  const world = new MineWorld();
+  const saved = world.snapshot();
+  saved.version = 5;
+  saved.points = 3;
+  saved.skillSpent = 45;
+  Object.assign(saved.ranks, { velocity_coil: 2, elastic_spin: 3, juggernaut_overdrive: 1, infinite_momentum: 2 });
+  assert.ok(world.restore(saved));
+  assert.equal(world.ranks.velocity_coil, 2);
+  assert.equal(world.points, 45);
+  assert.equal(world.respec(), 3);
+  assert.equal(world.points, 48);
 });
 
 test('version four ranks refund the actual legacy prices', () => {
@@ -287,7 +286,7 @@ test('Arsenal upgrades change Nova geometry, Phase corridor and Singularity cool
   emptyField(world);
   world.points = 40;
   for (const id of ['capacitor_efficiency', 'volatile_core', 'volatile_core', 'volatile_core',
-    'phase_economy', 'quantum_tunneling', 'quantum_tunneling', 'quantum_tunneling', 'singularity_reaction']) assert.ok(world.buy(id));
+    'quantum_tunneling', 'quantum_tunneling', 'quantum_tunneling', 'singularity_reaction']) assert.ok(world.buy(id));
   for (let row = 15; row <= 25; row++) world.grid[row].fill(40, 15, 26);
   const nova = world.makeBall(1, { x: 300, y: 300 }, 0);
   world.impact(nova, 20, 20);

@@ -12,6 +12,7 @@ function mountSkillMenu(world, audio, cancelInput) {
   const bulk = byId('skill-allocate-max');
   const refund = byId('respec');
   const tabs = byId('skill-jumps');
+  const picker = byId('skill-picker');
   const locations = new Map();
   const states = new Map();
   const pointers = new Map();
@@ -26,16 +27,15 @@ function mountSkillMenu(world, audio, cancelInput) {
   let drag = null;
   let pinch = null;
 
-  const angles = ['KINETIC', 'BALLISTICS', 'ARSENAL', 'PHASE', 'TACHYON', 'EXCAVATION', 'SINGULARITY', 'ARCHITECT'];
-  const angleFor = id => (angles.includes(id) ? angles.indexOf(id) : SKILL_BRANCHES.findIndex(branch => branch.id === id)) * Math.PI / 4 - Math.PI / 2;
+  const angles = SKILL_BRANCHES.map(branch => branch.id);
+  const angleFor = id => (angles.includes(id) ? angles.indexOf(id) : SKILL_BRANCHES.findIndex(branch => branch.id === id)) * Math.PI / 2 - Math.PI * .75;
   const overview = () => .4;
   const mapScale = () => camera.zoom * Math.min(1.55, Math.min(width, height) / 600);
 
   for (const node of SKILL_NODES) {
-    const row = Math.floor(node.slot / 6);
-    const radius = node.slot === 0 ? 121 : node.slot < 18 ? [175, 315, 450][row] + (node.slot % 2) * 32 : node.slot === 18 ? 550 : 627;
-    const spread = node.slot === 0 ? 0 : node.slot < 18 ? (node.slot % 6 - 2.5) * (.093 + row * .006) : 0;
-    const theta = angleFor(node.branch) + spread;
+    const isArsenalFork = node.branch === 'ARSENAL' && (node.slot === 1 || node.slot === 2);
+    const radius = isArsenalFork ? 350 : [165, 300, 433, 556][node.slot];
+    const theta = angleFor(node.branch) + (isArsenalFork ? (node.slot === 1 ? -.23 : .23) : 0);
     locations.set(node.id, { x: Math.cos(theta) * radius, y: Math.sin(theta) * radius });
   }
 
@@ -71,7 +71,7 @@ function mountSkillMenu(world, audio, cancelInput) {
     for (const branch of SKILL_BRANCHES) {
       const angle = angleFor(branch.id);
       ctx.fillStyle = branch.color;
-      ctx.fillText(branch.name.toUpperCase(), Math.cos(angle) * 675, Math.sin(angle) * 675 + 6);
+      ctx.fillText(branch.name.toUpperCase(), Math.cos(angle) * 625, Math.sin(angle) * 625 + 6);
     }
   }
 
@@ -136,6 +136,7 @@ function mountSkillMenu(world, audio, cancelInput) {
 
   function select(node) {
     selected = node;
+    picker.value = node.id;
     const branch = branches.get(node.branch);
     const rank = world.ranks[node.id];
     const info = states.get(node.id);
@@ -183,6 +184,14 @@ function mountSkillMenu(world, audio, cancelInput) {
       states.set(node.id, info);
     }
     matches = SKILL_NODES.filter(node => states.get(node.id).matches);
+    picker.replaceChildren();
+    for (const node of matches) {
+      const option = document.createElement('option');
+      option.value = node.id;
+      option.textContent = node.name;
+      picker.append(option);
+    }
+    picker.disabled = !matches.length;
     byId('skill-results').textContent = matches.length + (matches.length === 1 ? ' skill' : ' skills');
     byId('skill-points').textContent = world.points.toLocaleString();
     refund.disabled = !world.skillSpent;
@@ -230,11 +239,11 @@ function mountSkillMenu(world, audio, cancelInput) {
     const maxed = earned === node.maxRank;
     const color = colors.get(node.branch);
     const active = node === selected;
-    const radius = active ? 14 : node.tier === 'PRESTIGE' ? 13 : node.tier === 'CAPSTONE' ? 12 : 8;
+    const radius = active ? 24 : node.tier === 'CAPSTONE' ? 20 : 16;
     ctx.globalAlpha = active || (info.matches && (info.available || earned)) ? 1 : info.matches ? .56 : .12;
     ctx.fillStyle = earned ? '#19323d' : '#09151f';
     ctx.shadowColor = color;
-    ctx.shadowBlur = active || info.available || node.slot >= 18 ? 9 : 0;
+    ctx.shadowBlur = active || info.available || node.tier === 'CAPSTONE' ? 9 : 0;
     ctx.strokeStyle = active ? '#ffffff' : color;
     ctx.lineWidth = active || info.available ? 2.7 : 1.4;
     ctx.beginPath();
@@ -256,7 +265,7 @@ function mountSkillMenu(world, audio, cancelInput) {
       ctx.fillText(node.tier === 'PRESTIGE' ? '∞' : node.tier === 'CAPSTONE' ? '✦' : ['·', '＋', '↗', '∿', '×', '◈'][node.slot % 6], x, y);
       ctx.textBaseline = 'alphabetic';
     }
-    if (maxed || active || node.slot === 18 && camera.zoom >= .66) {
+    if (maxed || active || camera.zoom >= .65) {
       ctx.globalAlpha = active || info.matches ? 1 : .12;
       ctx.fillStyle = '#eff6ff';
       ctx.font = (active ? '700 ' : '') + '13px Inter, sans-serif';
@@ -299,7 +308,7 @@ function mountSkillMenu(world, audio, cancelInput) {
     const x = camera.x + (at.x - width / 2) / mapScale();
     const y = camera.y + (at.y - height / 2) / mapScale();
     let node = null;
-    let distance = (14 / Math.sqrt(camera.zoom)) ** 2;
+    let distance = (27 / Math.sqrt(camera.zoom)) ** 2;
     for (const item of matches) {
       const spot = locations.get(item.id);
       const squared = (spot.x - x) ** 2 + (spot.y - y) ** 2;
@@ -313,18 +322,19 @@ function mountSkillMenu(world, audio, cancelInput) {
     return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, distance: Math.hypot(a.x - b.x, a.y - b.y) };
   }
 
-  for (const [index, branch] of SKILL_BRANCHES.entries()) {
+  for (const branch of SKILL_BRANCHES) {
     const button = document.createElement('button');
     button.type = 'button';
     button.style.setProperty('--constellation', branch.color);
     button.textContent = branch.name;
-    button.addEventListener('click', () => focusNode(roster[index][6]));
+    button.addEventListener('click', () => focusNode(matches.find(node => node.branch === branch.id) || SKILL_NODES.find(node => node.branch === branch.id)));
     tabs.append(button);
   }
   byId('skill-close').addEventListener('click', () => dialog.close());
   byId('skill-zoom-out').addEventListener('click', () => zoomAt(width / 2, height / 2, 1 / 1.25));
   byId('skill-zoom-in').addEventListener('click', () => zoomAt(width / 2, height / 2, 1.25));
   byId('skill-overview').addEventListener('click', () => moveTo(0, 0, overview()));
+  picker.addEventListener('change', () => focusNode(SKILLS_BY_ID[picker.value]));
   allocate.addEventListener('click', () => purchase(selected));
   bulk.addEventListener('click', () => purchase(selected, true));
   refund.addEventListener('click', () => { audio.unlock(); world.respec(); refresh(); });

@@ -6,7 +6,7 @@ const MAX_AUTO_BALLS = 200;
 const MAX_TOTAL_BALLS = 280;
 const STANDARD_HP = 20;
 const HP_UNITS = 2;
-const SAVE_VERSION = 5;
+const SAVE_VERSION = 6;
 const AUTO_MODES = [0, 1, 3];
 const NEIGHBORS = [[1, 0], [0, 1], [-1, 0], [0, -1], [1, 1], [-1, 1], [-1, -1], [1, -1]];
 const TREASURE_COUNT = 300;
@@ -215,7 +215,7 @@ class MineWorld {
     const mask = (1 << shift) - 1;
     const packedAt = offset => data.damage[offset] + data.damage[offset + 1] * 256 +
       data.damage[offset + 2] * 65536 + (deep ? data.damage[offset + 3] * 16777216 : 0);
-    if (![1, 2, 3, 4, SAVE_VERSION].includes(data?.version) || !Number.isInteger(data.seed) || data.seed < 0 || data.seed > 0xffffffff ||
+    if (![1, 2, 3, 4, 5, SAVE_VERSION].includes(data?.version) || !Number.isInteger(data.seed) || data.seed < 0 || data.seed > 0xffffffff ||
         ![data.charge, data.points].every(value => Number.isSafeInteger(value) && value >= 0) ||
         !(data.damage instanceof Uint8Array) || data.damage.length % stride !== 0 ||
         data.damage.length > CELL_COUNT * stride || (deep && (!Number.isInteger(data.damageChargeBuffer) ||
@@ -224,9 +224,9 @@ class MineWorld {
     const legacy = data.version === 1;
     if (legacy && (!data.levels || !['speed', 'rate', 'life'].every(type =>
       Number.isInteger(data.levels[type]) && data.levels[type] >= 0 && data.levels[type] <= 12))) return false;
-    if (data.version === SAVE_VERSION && (!Number.isSafeInteger(data.skillSpent) || data.skillSpent < 0 ||
+    if (data.version >= 5 && (!Number.isSafeInteger(data.skillSpent) || data.skillSpent < 0 ||
         !Number.isSafeInteger(data.points + data.skillSpent) || typeof data.openingUsed !== 'boolean')) return false;
-    if (!legacy && (!validRanks(data.ranks, data.version < SAVE_VERSION) ||
+    if (!legacy && (!validRanks(data.ranks) ||
         !Number.isSafeInteger(data.pulseShots) || data.pulseShots < 0 ||
         typeof data.jackpotPlanted !== 'boolean' || !Array.isArray(data.extraTreasures) ||
         data.extraTreasures.length > 100 || new Set(data.extraTreasures).size !== data.extraTreasures.length ||
@@ -291,9 +291,11 @@ class MineWorld {
     this.pulseShots = legacy ? 0 : data.pulseShots;
     this.ranks = legacy ? emptyRanks() : Object.fromEntries(
       SKILL_NODES.map(node => [node.id, data.ranks[node.id] ?? 0]));
-    this.skillSpent = legacy ? 0 : data.version === SAVE_VERSION ? data.skillSpent :
+    const retiredRefund = data.version === 5 ? refundRetiredSkills(data.ranks, data.skillSpent) : 0;
+    this.points += retiredRefund;
+    this.skillSpent = legacy ? 0 : data.version >= 5 ? data.skillSpent - retiredRefund :
       Object.entries(LEGACY_SKILLS).reduce((sum, [id, [, cost]]) => sum + this.ranks[id] * cost, 0);
-    this.openingUsed = data.version === SAVE_VERSION ? data.openingUsed : this.cleared > 0;
+    this.openingUsed = data.version >= 5 ? data.openingUsed : this.cleared > 0;
     this.stats = computeSkillModifiers(this.ranks);
     this.clearTransient();
     if (current) {
