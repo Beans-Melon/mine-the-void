@@ -80,7 +80,7 @@ test('a fast diagonal Phase shot visits both boundary crossings', () => {
   world.advance(.013);
   assert.equal(world.grid[10][11], 30);
   assert.equal(world.grid[11][11], 30);
-  assert.equal(world.speed, 720);
+  assert.equal(world.speed, 630);
 });
 
 test('clearing and treasure awards only occur on the final layer', () => {
@@ -135,7 +135,7 @@ test('sparse save restores partial tile damage, treasure, charge, and upgrades',
   assert.equal(copy.found, 1);
   assert.equal(copy.charge, world.charge);
   assert.equal(copy.points, 0);
-  assert.ok(Math.abs(copy.speed - 504) < .001);
+  assert.ok(Math.abs(copy.speed - 486) < .001);
   assert.equal(copy.restore({ ...saved, damage: saved.damage.subarray(1) }), false);
 });
 
@@ -163,24 +163,24 @@ test('cooldown throttles shots, life upgrades extend active balls, and expired b
   assert.ok(world.buy('velocity_coil'));
   assert.ok(world.buy('velocity_coil'));
   assert.ok(world.buy('superball_alloy'));
-  assert.equal(world.balls[0].life, 18);
+  assert.equal(world.balls[0].life, 15);
   world.balls[0].life = .005;
   world.advance(.01);
   assert.equal(world.balls.length, 0);
 });
 
-test('the radial web offers the original skills and refunds flat-price purchases', () => {
+test('the radial web offers 32 skills and refunds progressive Kinetic purchases', () => {
   const world = new MineWorld();
   assert.equal(new Set(SKILL_NODES.map(node => node.branch)).size, 4);
-  assert.equal(SKILL_NODES.length, 16);
+  assert.equal(SKILL_NODES.length, 32);
   world.points = 100;
   assert.equal(world.buy('superball_alloy'), false);
   assert.ok(world.buy('velocity_coil', true));
-  assert.equal(world.ranks.velocity_coil, 5);
-  assert.equal(world.speed, 720);
-  assert.equal(world.points, 95);
+  assert.equal(world.ranks.velocity_coil, 10);
+  assert.equal(world.speed, 810);
+  assert.equal(world.points, 58);
   assert.ok(world.buy('superball_alloy'));
-  assert.equal(world.respec(), 6);
+  assert.equal(world.respec(), 43);
   assert.equal(world.points, 100);
 });
 
@@ -227,9 +227,10 @@ test('legacy saves refund old upgrade costs and new saves preserve skill ranks a
 test('ricochet charge strips two layers, gold extends life, and only full-sized balls split', () => {
   const world = new MineWorld();
   emptyField(world);
-  world.points = 20;
-  assert.ok(world.buy('velocity_coil', true));
-  for (const id of ['superball_alloy', 'superball_alloy', 'ricochet_amplifier', 'perpetual_motion']) assert.ok(world.buy(id));
+  world.ranks.ricochet_amplifier = 4;
+  world.ranks.perpetual_motion = 1;
+  world.ranks.superball_alloy = 4;
+  world.updateStats();
   world.grid[20][20] = 40;
   world.treasures.add(20 * WORLD.columns + 20);
   const ball = world.makeBall(0, { x: 300, y: 300 }, 0);
@@ -237,7 +238,7 @@ test('ricochet charge strips two layers, gold extends life, and only full-sized 
   assert.equal(ball.charged, true);
   world.impact(ball, 20, 20);
   assert.equal(ball.charged, false);
-  assert.equal(world.grid[20][20], 32);
+  assert.equal(world.grid[20][20], 30);
   assert.equal(ball.life, 26);
   world.balls.push(ball);
   ball.life = .001;
@@ -522,7 +523,7 @@ test('Tachyon deals half-point impacts and actual damage alone generates charge'
   assert.equal(world.damageChargeBuffer, 0);
 });
 
-test('Ricochet doubles direct damage while an overflow bonus adds one HP', () => {
+test('Ricochet multiplies direct damage by 2.5 while overflow adds one HP', () => {
   const world = new MineWorld();
   emptyField(world);
   for (const [mode, damage] of [[0, 2], [1, 6], [2, 5], [3, .5]]) {
@@ -531,7 +532,7 @@ test('Ricochet doubles direct damage while an overflow bonus adds one HP', () =>
     ball.bonusDamage = 1;
     world.grid[8][8] = 40;
     world.impact(ball, 8, 8);
-    assert.equal(world.grid[8][8], 40 - (damage * 2 + 1) * HP_UNITS);
+    assert.equal(world.grid[8][8], 40 - Math.round((damage * 2.5 + 1) * HP_UNITS));
     assert.equal(ball.bonusDamage, 0);
   }
 });
@@ -585,21 +586,24 @@ test('the near-axis edge collision stays within the arena and terminates', () =>
   assert.ok(ball.vx < 0 && ball.x < WORLD.width);
 });
 
-test('lower-tier spending is branch-local, weighted by cost, and shared by Buy max', () => {
+test('Kinetic tier gates count lower-tier spending and Buy max pays progressive prices', () => {
   const w = new MineWorld();
-  w.points = 100;
+  w.points = 1000;
   assert.ok(w.buy('deep_void_battery', true));
   assert.ok(w.buy('velocity_coil'));
   assert.equal(w.buy('superball_alloy', true), false);
   assert.ok(w.buy('velocity_coil'));
   assert.ok(w.buy('superball_alloy', true));
   assert.ok(w.buy('ricochet_amplifier'));
-  assert.equal(w.buy('perpetual_motion'), false);
-  assert.ok(w.buy('ricochet_amplifier'));
-  assert.ok(w.buy('perpetual_motion'));
-  assert.equal(w.respec(), 16);
-  assert.equal(w.points, 100);
-  assert.equal(w.buy('perpetual_motion'), false);
+  assert.equal(w.buy('juggernaut_overdrive'), false);
+  for (const id of ['aero_core','terminal_velocity','slipstream_wake','twin_split_trajectory','perpetual_engine','juggernaut_overdrive']) assert.ok(w.buy(id));
+  const before = w.points;
+  assert.ok(w.buy('infinite_momentum'));
+  assert.equal(w.points, before - 10);
+  assert.ok(w.buy('infinite_momentum'));
+  assert.equal(w.points, before - 23);
+  assert.ok(w.respec() > 0);
+  assert.equal(w.points, 1000);
 });
 
 test('a save with ranks below the new threshold keeps the effects and must meet the gate for new purchases', () => {
@@ -609,11 +613,11 @@ test('a save with ranks below the new threshold keeps the effects and must meet 
   saved.points = 8;
   saved.skillSpent = 2;
   assert.ok(w.restore(saved));
-  assert.equal(w.lifespan, 18);
+  assert.equal(w.lifespan, 15);
   assert.equal(w.buy('superball_alloy', true), false);
   assert.ok(w.buy('velocity_coil'));
   assert.ok(w.buy('superball_alloy', true));
-  assert.equal(w.lifespan, 30);
+  assert.equal(w.lifespan, 24);
 });
 
 test('turrets launch Pulse balls without player input, rotate, and wait at the automatic cap', () => {
@@ -652,4 +656,36 @@ test('turrets respect placement limits and survive saves, while older saves star
   assert.equal(world.toggleTurret(5), 'placed');
   world.reset();
   assert.equal(world.turrets.size, 0);
+});
+
+test('Kinetic wall capacitor, clone, Echo, charge and Juggernaut obey combat rules', () => {
+  const w = new MineWorld(() => {}, () => 0);
+  emptyField(w);
+  Object.assign(w.ranks, {wall_capacitor: 1, twin_split_trajectory: 5, kinetic_echo: 1,
+    juggernaut_overdrive: 1, ricochet_amplifier: 1});
+  w.updateStats();
+  const ball = w.makeBall(0, {x: 20, y: 20}, 0);
+  ball.bounceCount = 9;
+  w.grid[1][1] = 8;
+  w.bounce(ball, true, true);
+  assert.equal(ball.life, 12.3);
+  assert.ok(Math.abs(ball.vx - 495) < .0001);
+  assert.equal(w.pendingBalls[0].life, 6.15);
+  assert.equal(ball.juggernaut, true);
+  assert.equal(ball.charged, true);
+  assert.equal(w.impact(ball, 1, 1), 'pierce');
+  assert.equal(w.grid[1][1], 0);
+  assert.equal(w.kineticEchoes.length, 1);
+});
+
+test('Kinetic fission creates bounded three-second shards and does not recurse', () => {
+  const w = new MineWorld();
+  w.ranks.shard_fission = 5;
+  w.updateStats();
+  const ball = w.makeBall(0, {x: 900, y: 900}, 0);
+  w.expireKineticBall(ball);
+  assert.equal(w.pendingBalls.length, 6);
+  assert.ok(w.pendingBalls.every(shard => shard.shard && shard.life === 3));
+  w.expireKineticBall(w.pendingBalls[0]);
+  assert.equal(w.pendingBalls.length, 6);
 });

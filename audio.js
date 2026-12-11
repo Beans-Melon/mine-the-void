@@ -75,7 +75,8 @@ class MineAudio {
       this.tone(1600, 210, .18, .105, 'triangle');
     } else if (event === 'ricochet' && now - this.lastRicochet > .08) {
       this.lastRicochet = now;
-      this.tone(820, 1450, .10, .09, 'triangle');
+      const pitch = 820 + Math.min(data.streak || 0, 25) * 18;
+      this.tone(pitch, pitch * 1450 / 820, .10, .09, 'triangle');
     } else if (event === 'singularity' || event === 'jackpot') {
       this.tone(115, 42, .22, .19);
       this.tone(680, 1040, .16, .095, 'triangle', .04);

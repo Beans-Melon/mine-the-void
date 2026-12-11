@@ -18,6 +18,7 @@ const ui = Object.fromEntries(['cleared', 'percent', 'pixel-count', 'treasure-co
   'charge', 'points', 'notice', 'save-status'].map(id => [id, document.getElementById(id)]));
 const shotButtons = [...document.querySelectorAll('[data-mode]')];
 const audio = new MineAudio();
+const kineticEffects = [];
 const turretButton = document.querySelector('#toggle-turrets');
 let turretMode = false;
 const camera = { x: 0, y: 0, zoom: 1.35, offset: 0, focusX: start.x, focusY: start.y };
@@ -217,6 +218,11 @@ function burst(x, y, color, count = 3) {
 }
 
 function gameEvent(event, data) {
+  if (event === 'kinetic-fx') {
+    if (kineticEffects.length < 72) kineticEffects.push({ ...data, remaining: data.kind === 'echo' ? .3 : .38 });
+    return;
+  }
+  if (event === 'world') kineticEffects.length = 0;
   if ((event === 'hit' && (!data.health || world.charge !== lastHudCharge)) || event === 'world' ||
       event === 'upgrade' || event === 'respec' || event === 'shot') dirtyHud = true;
   const visible = !data || !Number.isInteger(data.col) || isVisible((data.col + .5) * tile, (data.row + .5) * tile, 20);
@@ -396,26 +402,55 @@ const orbs = SHOTS.map(shot => makeOrb(shot.color));
 function drawBall(ball, pulseOpacity, crowded, screenUnit) {
   const ctx = context;
   const color = SHOTS[ball.mode].color;
+  const k = world.stats.kinetic;
+  const speed = Math.hypot(ball.vx, ball.vy);
   const opacity = clamp(ball.life / 2, 0, 1) * (ball.mode === 0 ? pulseOpacity : 1);
   if (!crowded) {
     ctx.globalAlpha = opacity * .47;
-    ctx.strokeStyle = color;
-    ctx.lineWidth = (ball.mode === 2 ? 1.35 : .9) * screenUnit;
+    ctx.strokeStyle = ball.pinball > 9 || k.infinite_momentum ? '#fff0bf' : ball.pinball > 4 || speed > 800 && k.velocity_coil ? '#dffcff' : color;
+    ctx.lineWidth = (k.slipstream_wake && speed > 800 ? 2.25 : ball.mode === 2 ? 1.35 : .9) * screenUnit;
     ctx.beginPath();
     for (let i = 0; i < ball.trailCount; i++) {
       const index = ((ball.trailHead + 8 - ball.trailCount + i) % 8) * 2;
       ctx.lineTo(ball.trail[index], ball.trail[index + 1]);
     }
+    if (k.velocity_coil && ball.trailCount) {
+      ctx.moveTo(ball.x - ball.vx * (.007 + .001 * k.velocity_coil), ball.y - ball.vy * (.007 + .001 * k.velocity_coil));
+    }
     ctx.lineTo(ball.x, ball.y);
     ctx.stroke();
   }
   ctx.globalAlpha = opacity;
-  const radius = (ball.mode === 1 ? 6.5 : 5) * (ball.mini ? .6 : 1) * screenUnit;
+  const radius = (ball.mode === 1 ? 6.5 : 5) * (ball.mini ? .6 : 1) * screenUnit * (ball.juggernaut ? 2.5 : 1) * Math.min(1.5, 1 + .05 * ball.kineticStacks);
   if (ball.charged) {
-    const halo = radius * 1.35;
+    const halo = radius * (1.55 + .25 * Math.sin(world.time * 18));
     ctx.drawImage(orbs[0], ball.x - halo, ball.y - halo, halo * 2, halo * 2);
   }
   ctx.drawImage(orbs[ball.mode], ball.x - radius, ball.y - radius, radius * 2, radius * 2);
+  if (k.velocity_coil && speed > 800 && !crowded) {
+    const core = radius * .26;
+    ctx.globalAlpha = opacity * Math.min(.42, .15 + speed / 6000);
+    ctx.drawImage(orbs[0], ball.x - core, ball.y - core, core * 2, core * 2);
+    ctx.globalAlpha = opacity;
+  }
+  const ring = ball.juggernaut || k.gyroscopic_spin || k.terminal_velocity && speed > 1500 ||
+    k.superball_alloy && ball.life > world.lifeFor(world.stats, ball.mode, ball.mini) - 1;
+  if (ring || ball.shard || ball.goldUntil > world.time) {
+    ctx.strokeStyle = ball.goldUntil > world.time ? '#ffd166' : ball.juggernaut ? '#eaffff' : '#38f6ff';
+    ctx.lineWidth = (ball.juggernaut ? 1.8 : .85) * screenUnit;
+    ctx.beginPath();
+    if (ball.shard) {
+      ctx.moveTo(ball.x, ball.y - radius);
+      ctx.lineTo(ball.x + radius * .65, ball.y);
+      ctx.lineTo(ball.x, ball.y + radius);
+      ctx.lineTo(ball.x - radius * .65, ball.y);
+      ctx.closePath();
+    } else {
+      const angle = world.time * 5 + ball.bounceCount;
+      ctx.arc(ball.x, ball.y, radius * .76, angle, angle + (ball.juggernaut ? 2 * Math.PI : 4.3));
+    }
+    ctx.stroke();
+  }
 }
 
 function drawCrowdedTrails(balls, pulseOpacity, screenUnit) {
@@ -528,16 +563,62 @@ function drawBuriedDetails(right, bottom) {
   ctx.globalAlpha = 1;
 }
 
+function drawKineticEffects(ctx, screenUnit) {
+  ctx.globalCompositeOperation = 'lighter';
+  for (const fx of kineticEffects) {
+    const progress = 1 - fx.remaining / (fx.kind === 'echo' ? .3 : .38);
+    const x = fx.kind === 'echo' ? fx.x : (fx.col + .5) * tile;
+    const y = fx.kind === 'echo' ? fx.y : (fx.row + .5) * tile;
+    const size = screenUnit * (6 + 16 * progress);
+    ctx.strokeStyle = fx.kind === 'gold' || fx.kind === 'crit' ? '#ffd166' : '#38f6ff';
+    ctx.globalAlpha = .8 * (1 - progress);
+    ctx.lineWidth = 1.3 * screenUnit;
+    ctx.beginPath();
+    if (fx.kind === 'wake' || fx.kind === 'gold') {
+      for (let i = 0; i < 3; i++) {
+        const angle = fx.angle + i * Math.PI * 2 / 3;
+        const px = x + Math.cos(angle) * size * .5;
+        const py = y + Math.sin(angle) * size * .5 - (fx.kind === 'gold' ? size * progress : 0);
+        ctx.moveTo(px - screenUnit, py);
+        ctx.lineTo(px + screenUnit, py);
+      }
+    } else if (fx.kind === 'fracture' || fx.kind === 'siphon') {
+      const tx = fx.target ? (fx.target.col + .5) * tile : fx.x;
+      const ty = fx.target ? (fx.target.row + .5) * tile : fx.y;
+      ctx.moveTo(x, y);
+      ctx.lineTo((x + tx) / 2 + size * .15, (y + ty) / 2 - size * .12);
+      ctx.lineTo(tx, ty);
+    } else if (fx.kind === 'aero' || fx.kind === 'ram' || fx.kind === 'split' || fx.kind === 'crit' || fx.kind === 'charged' || fx.kind === 'wall' || fx.kind === 'fission') {
+      const rays = fx.kind === 'fission' ? 6 : fx.kind === 'crit' ? 4 : 2;
+      for (let i = 0; i < rays; i++) {
+        const angle = fx.kind === 'wall' ? (x < tile || x >= worldWidth - tile ? Math.PI / 2 : 0) + i * Math.PI
+          : fx.kind === 'charged' ? i * Math.PI : fx.angle + (rays === 2 ? (i ? .5 : -.5) : i * Math.PI * 2 / rays);
+        ctx.moveTo(x + Math.cos(angle) * size * .25, y + Math.sin(angle) * size * .25);
+        ctx.lineTo(x + Math.cos(angle) * size, y + Math.sin(angle) * size);
+      }
+    } else {
+      const radius = fx.kind === 'echo' ? size * (1 - progress) :
+        fx.kind === 'resonance' ? tile * (1 + world.stats.kinetic.kinetic_resonance) * progress : size;
+      ctx.arc(x, y, Math.max(screenUnit, radius), 0, Math.PI * 2);
+    }
+    ctx.stroke();
+  }
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.globalAlpha = 1;
+}
+
 function draw() {
   const ctx = context;
   flushTerrain();
-  ctx.setTransform(aspectScale, 0, 0, aspectScale, 0, 0);
+  const impact = kineticEffects.find(fx => fx.kind === 'juggernaut' && fx.remaining > .28);
+  const shake = impact ? Math.sin(world.time * 116) * (impact.remaining - .28) * 9 : 0;
+  ctx.setTransform(aspectScale, 0, 0, aspectScale, shake, 0);
   ctx.globalAlpha = 1;
   ctx.imageSmoothingEnabled = false;
   ctx.drawImage(terrain, camera.x / tile, camera.y / tile,
     width / (camera.zoom * tile), height / (camera.zoom * tile), 0, 0, width, height);
   ctx.setTransform(aspectScale * camera.zoom, 0, 0, aspectScale * camera.zoom,
-    -camera.x * aspectScale * camera.zoom, -camera.y * aspectScale * camera.zoom);
+    -camera.x * aspectScale * camera.zoom + shake, -camera.y * aspectScale * camera.zoom);
   drawGrid();
   ctx.imageSmoothingEnabled = true;
   for (const spark of sparks) {
@@ -594,6 +675,7 @@ function draw() {
   const crowded = visibleBalls.length > 240;
   const pulseOpacity = pulseCount > 50 ? .65 : 1;
   const screenUnit = 1 / (camera.zoom * canvasCssScale);
+  if (kineticEffects.length) drawKineticEffects(ctx, screenUnit);
   if (crowded) drawCrowdedTrails(visibleBalls, pulseOpacity, screenUnit);
   for (const ball of visibleBalls) drawBall(ball, pulseOpacity, crowded, screenUnit);
 
@@ -630,6 +712,10 @@ function draw() {
 }
 
 function updateEffects(dt) {
+  for (let i = kineticEffects.length - 1; i >= 0; i--) {
+    kineticEffects[i].remaining -= dt;
+    if (kineticEffects[i].remaining <= 0) kineticEffects.splice(i, 1);
+  }
   for (let i = chargeLabels.length - 1; i >= 0; i--) {
     chargeLabels[i].life -= dt;
     if (chargeLabels[i].life <= 0) chargeLabels.splice(i, 1);
@@ -884,6 +970,7 @@ function frame(now) {
     requestAnimationFrame(frame);
     return;
   }
+  world.kineticCursor = origin;
   if (dt > 0) world.advance(dt);
   if (keyboardFireSince !== null) fireOnce(false, world.time - keyboardFireSince);
   if (gesture?.type === 'shot' && !gesture.aiming && world.time - gesture.since >= .19) {

@@ -6,7 +6,9 @@ const MAX_AUTO_BALLS = 200;
 const MAX_TOTAL_BALLS = 280;
 const STANDARD_HP = 20;
 const HP_UNITS = 2;
-const SAVE_VERSION = 7;
+const SAVE_VERSION = 8;
+const MAX_KINETIC_SPEED = 4800;
+const MAX_KINETIC_ECHOES = 96;
 const MAX_TURRETS = 8;
 const TURRET_INTERVAL = .5;
 const TURRET_SWEEP = Math.PI * (3 - Math.sqrt(5));
@@ -80,6 +82,8 @@ class MineWorld {
   clearTransient() {
     this.balls.length = this.pendingBalls.length = this.pendingShockwaves.length = this.pendingMines.length = 0;
     this.novaZones.clear();
+    this.kineticEchoes = [];
+    this.kineticBounces = 0;
     this.seedBursts.length = 0;
     this.autoTime.fill(0);
     this.launchOrigin = null;
@@ -219,13 +223,13 @@ class MineWorld {
     const mask = (1 << shift) - 1;
     const packedAt = offset => data.damage[offset] + data.damage[offset + 1] * 256 +
       data.damage[offset + 2] * 65536 + (deep ? data.damage[offset + 3] * 16777216 : 0);
-    if (![1, 2, 3, 4, 5, 6, SAVE_VERSION].includes(data?.version) || !Number.isInteger(data.seed) || data.seed < 0 || data.seed > 0xffffffff ||
+    if (![1, 2, 3, 4, 5, 6, 7, SAVE_VERSION].includes(data?.version) || !Number.isInteger(data.seed) || data.seed < 0 || data.seed > 0xffffffff ||
         ![data.charge, data.points].every(value => Number.isSafeInteger(value) && value >= 0) ||
         !(data.damage instanceof Uint8Array) || data.damage.length % stride !== 0 ||
         data.damage.length > CELL_COUNT * stride || (deep && (!Number.isInteger(data.damageChargeBuffer) ||
           data.damageChargeBuffer < 0 || data.damageChargeBuffer >= 10 * HP_UNITS))) return false;
 
-    if (data.version === SAVE_VERSION && (!Array.isArray(data.turrets) || data.turrets.length > MAX_TURRETS ||
+    if (data.version >= 7 && (!Array.isArray(data.turrets) || data.turrets.length > MAX_TURRETS ||
         data.turrets.some(index => !Number.isInteger(index) || index < 0 || index >= CELL_COUNT) ||
         new Set(data.turrets).size !== data.turrets.length)) return false;
 
@@ -234,7 +238,7 @@ class MineWorld {
       Number.isInteger(data.levels[type]) && data.levels[type] >= 0 && data.levels[type] <= 12))) return false;
     if (data.version >= 5 && (!Number.isSafeInteger(data.skillSpent) || data.skillSpent < 0 ||
         !Number.isSafeInteger(data.points + data.skillSpent) || typeof data.openingUsed !== 'boolean')) return false;
-    if (!legacy && (!validRanks(data.ranks) ||
+    if (!legacy && (!validRanks(data.ranks, data.version < SAVE_VERSION) ||
         !Number.isSafeInteger(data.pulseShots) || data.pulseShots < 0 ||
         typeof data.jackpotPlanted !== 'boolean' || !Array.isArray(data.extraTreasures) ||
         data.extraTreasures.length > 100 || new Set(data.extraTreasures).size !== data.extraTreasures.length ||
@@ -298,7 +302,7 @@ class MineWorld {
     this.points = data.points + refund;
     this.pulseShots = legacy ? 0 : data.pulseShots;
     this.ranks = legacy ? emptyRanks() : Object.fromEntries(
-      SKILL_NODES.map(node => [node.id, data.ranks[node.id] ?? 0]));
+      Object.keys(emptyRanks()).map(id => [id, data.version === 5 && !Object.hasOwn(LEGACY_SKILLS, id) ? 0 : data.ranks[id] ?? 0]));
     const retiredRefund = data.version === 5 ? refundRetiredSkills(data.ranks, data.skillSpent) : 0;
     this.points += retiredRefund;
     this.skillSpent = legacy ? 0 : data.version >= 5 ? data.skillSpent - retiredRefund :
@@ -306,7 +310,7 @@ class MineWorld {
     this.openingUsed = data.version >= 5 ? data.openingUsed : this.cleared > 0;
     this.stats = computeSkillModifiers(this.ranks);
     this.clearTransient();
-    this.turrets = new Map((data.turrets && data.version === SAVE_VERSION ? data.turrets : [])
+    this.turrets = new Map((data.version >= 7 ? data.turrets : [])
       .map(index => [index, this.createTurret(index)]));
     if (current) {
       for (const mine of data.pendingMines) {
@@ -338,8 +342,11 @@ class MineWorld {
       const ratio = this.speedFor(this.stats, ball.mode, ball.mini) / this.speedFor(previous, ball.mode, ball.mini);
       ball.vx *= ratio;
       ball.vy *= ratio;
-      ball.life = Math.max(0, ball.life + this.lifeFor(this.stats, ball.mode, ball.mini) -
+      if (!ball.shard) ball.life = Math.max(0, ball.life + this.lifeFor(this.stats, ball.mode, ball.mini) -
         this.lifeFor(previous, ball.mode, ball.mini));
+      if (!this.stats.kinetic.juggernaut_overdrive) ball.juggernaut = false;
+      if (!this.stats.kinetic.hyper_elasticity) ball.kineticStacks = 0;
+      if (!this.stats.kinetic.pinball_bumper) ball.pinball = 0;
       if (!this.stats.ricochetInterval && !this.stats.wallCharge) ball.charged = false;
     }
     this.remaining.clear();
@@ -385,12 +392,12 @@ class MineWorld {
   }
 
   makeBall(mode, origin, angle, mini = false) {
-    const speed = this.speedFor(this.stats, mode, mini);
+    const speed = Math.min(MAX_KINETIC_SPEED, this.speedFor(this.stats, mode, mini));
     return {
       x: clamp(origin.x, 0, WORLD.width - .001), y: clamp(origin.y, 0, WORLD.height - .001),
       vx: speed * Math.cos(angle), vy: speed * Math.sin(angle), mode, mini, bonusDamage: 0, playerSpecial: false,
       life: this.lifeFor(this.stats, mode, mini), skillAt: 0, prismAt: 0, hasPrismSplit: false, bounceCount: 0, charged: false, reactionAt: 0,
-      contact: -1, trail: new Float32Array(16), trailCount: 0, trailHead: 0,
+      kineticStacks: 0, pinball: 0, wakeTime: 0, juggernaut: false, shard: false, contact: -1, trail: new Float32Array(16), trailCount: 0, trailHead: 0,
     };
   }
 
@@ -503,6 +510,10 @@ class MineWorld {
     const goldValue = treasure ? this.goldValue[index] || 1 : 0;
     const type = this.specialType[index];
     if (!health) {
+      if (source && this.stats.kinetic.momentum_conservation) {
+        this.restoreKineticLife(source, .15 * this.stats.kinetic.momentum_conservation);
+        this.kineticFX('siphon', source, col, row);
+      }
       const yieldBonus = this.stats.chargeYield;
       this.charge += 1 + (this.maxHealth[index] > STANDARD_HP * HP_UNITS ? this.stats.battery : 0) +
         Math.floor(yieldBonus) + Number(this.roll(yieldBonus % 1));
@@ -634,12 +645,33 @@ class MineWorld {
       ball.mode === 3 ? stats.tachyonHP * stats.tachyonDamage : SHOTS[0].damage * stats.pulseDamage;
     const armor = this.maxHealth[index] > STANDARD_HP * HP_UNITS ? stats.armorDamage : 1;
     const vault = this.specialType[index] === TILE_TYPE.VAULT_WALL ? stats.vaultDamage : 1;
-    const damage = base * stats.damage * armor * vault * (charged ? 2 : 1) + ball.bonusDamage;
+    const k = stats.kinetic;
+    const weak = this.health[index] < 5 * HP_UNITS;
+    const crush = ball.juggernaut;
+    const fastCrit = k.terminal_velocity && Math.hypot(ball.vx, ball.vy) > 1500 && this.roll(.35);
+    const ram = this.health[index] > 15 * HP_UNITS ? 1 + .15 * k.kinetic_battering_ram : 1;
+    const damage = (ball.shard ? 1 : base) * stats.damage * armor * vault * ram *
+      (charged ? 2.5 : 1) * (fastCrit ? 2.5 : 1) * (crush ? 4 : 1) *
+      (1 + .2 * ball.kineticStacks) * (1 + Math.min(1, ball.pinball * .04 * k.pinball_bumper)) + ball.bonusDamage;
+    const priorHealth = this.health[index] / HP_UNITS;
+    if (charged || fastCrit || ram > 1) this.kineticFX(fastCrit ? 'crit' : charged ? 'charged' : 'ram', ball, col, row);
     ball.charged = false;
     ball.bonusDamage = 0;
     this.mine(col, row, ball.mode, damage, -1, ball);
     if (ball.mode === 2) this.react(ball, col, row);
-    if (treasure && stats.perpetual) ball.life += 2;
+    if (treasure && (stats.perpetual || k.perpetual_engine)) {
+      this.restoreKineticLife(ball, (stats.perpetual ? 2 : 0) + k.perpetual_engine);
+      ball.goldUntil = this.time + .35;
+      this.kineticFX('gold', ball, col, row);
+    }
+    if (k.shatter_impact && damage > priorHealth && !this.health[index]) {
+      const nearby = this.nearbySolid(col, row);
+      if (nearby) {
+        this.mine(nearby.col, nearby.row, ball.mode, (damage - priorHealth) * (.25 + .1875 * (k.shatter_impact - 1)), -1, ball);
+        this.kineticFX('fracture', ball, col, row, nearby);
+      }
+    }
+    if (crush && !weak) ball.juggernaut = false;
     if (ball.mode === 2) {
       ball.life = Math.max(0, ball.life - this.stats.phaseDrain);
       if (stats.phaseSide >= .25) {
@@ -662,7 +694,7 @@ class MineWorld {
       this.onEvent('nova', { col, row, radius });
     }
     this.runImpactSkills(ball, col, row);
-    return true;
+    return crush && weak ? 'pierce' : true;
   }
 
   roll(chance) {
@@ -764,14 +796,145 @@ class MineWorld {
     }
   }
 
-  bounce(ball, wall = false) {
+  kineticFX(kind, ball, col = Math.floor(ball.x / WORLD.tile), row = Math.floor(ball.y / WORLD.tile), target = null) {
+    this.onEvent('kinetic-fx', { kind, x: ball.x, y: ball.y, angle: Math.atan2(ball.vy || 0, ball.vx || 0), col, row, target });
+  }
+
+  restoreKineticLife(ball, seconds) {
+    const ceiling = this.lifeFor(this.stats, ball.mode, ball.mini) + 12;
+    if (ball.life < ceiling) ball.life = Math.min(ceiling, ball.life + seconds);
+  }
+
+  nearbySolid(col, row) {
+    const first = Math.floor(this.randomSeed() * 8);
+    for (let i = 0; i < 8; i++) {
+      const [dx, dy] = NEIGHBORS[(first + i) % 8];
+      const x = col + dx, y = row + dy;
+      if (this.grid[y]?.[x]) return { col: x, row: y };
+    }
+    return null;
+  }
+
+  bounce(ball, wall = false, vertical = false, horizontal = false) {
     ball.bounceCount++;
+    const k = this.stats.kinetic;
     const interval = this.stats.ricochetInterval;
-    if (!ball.charged && ((interval && ball.bounceCount % interval === 0) ||
-        (wall && this.roll(this.stats.wallCharge)))) {
+    if (!ball.charged && interval && ball.bounceCount % interval === 0) {
       ball.charged = true;
       this.onEvent('ricochet', { col: Math.floor(ball.x / WORLD.tile), row: Math.floor(ball.y / WORLD.tile) });
     }
+    const speed = Math.hypot(ball.vx, ball.vy);
+    const normal = vertical === horizontal ? 0 : Math.abs(vertical ? ball.vx : ball.vy);
+    if (speed && (vertical && horizontal || normal / speed < .55 && (vertical || horizontal))) {
+      const factor = 1 - .08 * (1 - .15 * k.aero_core);
+      ball.vx *= factor;
+      ball.vy *= factor;
+      if (k.aero_core) this.kineticFX('aero', ball);
+    }
+    const col = Math.floor(ball.x / WORLD.tile), row = Math.floor(ball.y / WORLD.tile);
+    if (wall) {
+      ball.pinball = 0;
+      if (k.wall_capacitor && speed) {
+        const ceiling = Math.min(MAX_KINETIC_SPEED, this.speedFor(this.stats, ball.mode, ball.mini) * 1.8);
+        const multiplier = Math.min(1.1, Math.max(1, ceiling / speed));
+        ball.vx *= multiplier;
+        ball.vy *= multiplier;
+        this.restoreKineticLife(ball, .3);
+        this.kineticFX('wall', ball);
+      }
+      if (!ball.shard && this.roll(.02 * k.twin_split_trajectory)) {
+        const angle = Math.atan2(ball.vy, ball.vx) + (vertical && !horizontal ? Math.sign(ball.vy || 1) : -Math.sign(ball.vx || 1)) * .18;
+        if (this.queueAutoBall(ball, () => {
+          const clone = this.makeBall(ball.mode, ball, angle, ball.mini);
+          const cloneSpeed = Math.hypot(ball.vx, ball.vy);
+          clone.vx = Math.cos(angle) * cloneSpeed;
+          clone.vy = Math.sin(angle) * cloneSpeed;
+          if (vertical && clone.vx * ball.vx < 0) clone.vx *= -1;
+          if (horizontal && clone.vy * ball.vy < 0) clone.vy *= -1;
+          clone.life = ball.life * .5;
+          return clone;
+        })) this.kineticFX('split', ball);
+      }
+    } else if (k.pinball_bumper) {
+      ball.pinball++;
+      if (ball.pinball % 5 === 0) this.onEvent('ricochet', { col, row, streak: ball.pinball });
+    }
+    if (k.gyroscopic_spin && speed) {
+      const target = this.nearbySolid(col, row);
+      if (target) {
+        const angle = Math.atan2(ball.vy, ball.vx);
+        const desired = Math.atan2((target.row + .5) * WORLD.tile - ball.y, (target.col + .5) * WORLD.tile - ball.x);
+        const delta = Math.atan2(Math.sin(desired - angle), Math.cos(desired - angle));
+        const turn = clamp(delta, -.0698132 * k.gyroscopic_spin, .0698132 * k.gyroscopic_spin);
+        const nextX = Math.cos(angle + turn), nextY = Math.sin(angle + turn);
+        if ((!vertical || nextX * ball.vx >= 0) && (!horizontal || nextY * ball.vy >= 0)) {
+          const current = Math.hypot(ball.vx, ball.vy);
+          ball.vx = nextX * current;
+          ball.vy = nextY * current;
+        }
+      }
+    }
+    if (k.hyper_elasticity && ball.bounceCount % 15 === 0) ball.kineticStacks++;
+    if (k.juggernaut_overdrive && ball.bounceCount % 10 === 0 && !ball.shard) {
+      ball.juggernaut = true;
+      this.kineticFX('juggernaut', ball);
+    }
+    if (k.kinetic_echo && this.kineticEchoes.length < MAX_KINETIC_ECHOES && (!ball.echoAt || ball.echoAt <= this.time)) {
+      ball.echoAt = this.time + .3;
+      const target = this.grid[row]?.[col] ? { col, row } : this.nearbySolid(col, row);
+      if (target) {
+        this.kineticEchoes.push({ ...target, at: ball.echoAt, mode: ball.mode });
+        this.kineticFX('echo', ball, target.col, target.row);
+      }
+    }
+    if (k.kinetic_resonance && ++this.kineticBounces % 50 === 0) {
+      const source = this.kineticCursor || this.launchOrigin || ball;
+      const x = Math.floor(source.x / WORLD.tile), y = Math.floor(source.y / WORLD.tile);
+      const radius = 1 + k.kinetic_resonance;
+      for (let dy = -radius; dy <= radius; dy++) {
+        for (let dx = -radius; dx <= radius; dx++) {
+          if (dx * dx + dy * dy <= radius * radius) this.mine(x + dx, y + dy, 0, 2);
+        }
+      }
+      this.kineticFX('resonance', source, x, y);
+    }
+  }
+
+  kineticWake(ball, dt) {
+    const rank = this.stats.kinetic.slipstream_wake;
+    if (!rank || ball.vx * ball.vx + ball.vy * ball.vy <= 640000) return;
+    ball.wakeTime += dt;
+    if (ball.wakeTime < .5) return;
+    ball.wakeTime -= .5;
+    const x = Math.floor(ball.x / WORLD.tile), y = Math.floor(ball.y / WORLD.tile);
+    const dx = Number(Math.abs(ball.vy) > Math.abs(ball.vx)), dy = 1 - dx;
+    let grazed = false;
+    for (let offset = 1; offset <= Math.ceil(rank / 2); offset++) {
+      const first = this.mine(x + dx * offset, y + dy * offset, ball.mode, .5, -1, ball);
+      const second = this.mine(x - dx * offset, y - dy * offset, ball.mode, .5, -1, ball);
+      grazed ||= first || second;
+    }
+    if (grazed) this.kineticFX('wake', ball, x, y);
+  }
+
+  expireKineticBall(ball) {
+    if (ball.mini || ball.shard) return;
+    const fission = this.stats.kinetic.shard_fission;
+    if (!fission && !this.stats.perpetual) return;
+    const heading = Math.atan2(ball.vy, ball.vx);
+    const count = fission ? fission + 1 : 2;
+    for (let i = 0; i < count; i++) {
+      const angle = fission ? heading + i * Math.PI * 2 / count : heading + (i ? .38 : -.38);
+      this.queueAutoBall(null, () => {
+        const shard = this.makeBall(0, ball, angle, true);
+        if (fission) {
+          shard.shard = true;
+          shard.life = 3;
+        }
+        return shard;
+      });
+    }
+    if (fission) this.kineticFX('fission', ball);
   }
 
   steer(ball, wallX, wallY) {
@@ -837,14 +1000,15 @@ class MineWorld {
         ball.y = clamp(startY + dy * crossed + (horizontalFace ? Math.sign(dy) * .001 : 0), 0, height - .001);
         return;
       }
-      if (!impact || ball.mode === 2) continue;
+      if (!impact) ball.pinball = 0;
+      if (!impact || impact === 'pierce' || ball.mode === 2) continue;
       const beforeImpact = Math.max(0, Math.min(crossX, crossY) - .0001);
       ball.x = clamp(startX + dx * beforeImpact, 0, width - .001);
       ball.y = clamp(startY + dy * beforeImpact, 0, height - .001);
       ball.contact = Math.floor(ball.y / tile) * WORLD.columns + Math.floor(ball.x / tile);
       if (verticalFace) ball.vx *= -1;
       if (horizontalFace) ball.vy *= -1;
-      this.bounce(ball);
+      this.bounce(ball, false, verticalFace, horizontalFace);
       if (this.stats.pull) this.pullTowardTile(ball);
       return;
     }
@@ -854,7 +1018,7 @@ class MineWorld {
     if (wallX) ball.vx *= -1;
     if (wallY) ball.vy *= -1;
     if (wallX || wallY) {
-      this.bounce(ball, true);
+      this.bounce(ball, true, wallX, wallY);
       if (this.remaining.size) this.steer(ball, wallX, wallY);
     }
   }
@@ -868,6 +1032,11 @@ class MineWorld {
     }
     this.runAutoSkills(dt);
     this.fireTurrets();
+    while (this.kineticEchoes.length && this.kineticEchoes[0].at <= this.time) {
+      const { col, row, mode } = this.kineticEchoes.shift();
+      this.mine(col, row, mode, 1.5);
+      this.kineticFX('echo-pop', {x: (col + .5) * WORLD.tile, y: (row + .5) * WORLD.tile}, col, row);
+    }
     for (const [index, zone] of this.novaZones) {
       if (zone.until <= this.time) this.novaZones.delete(index);
     }
@@ -875,10 +1044,15 @@ class MineWorld {
     this.spawnOccupancy = this.balls.length;
     for (let index = 0; index < this.balls.length; index++) {
       const ball = this.balls[index];
-      const speed = Math.hypot(ball.vx, ball.vy);
+      let speed = Math.hypot(ball.vx, ball.vy);
       if (!Number.isFinite(speed) || !Number.isFinite(ball.x) || !Number.isFinite(ball.y)) {
         this.spawnOccupancy--;
         continue;
+      }
+      if (speed > MAX_KINETIC_SPEED) {
+        ball.vx *= MAX_KINETIC_SPEED / speed;
+        ball.vy *= MAX_KINETIC_SPEED / speed;
+        speed = MAX_KINETIC_SPEED;
       }
       const offset = ball.trailHead * 2;
       ball.trail[offset] = ball.x;
@@ -893,14 +1067,13 @@ class MineWorld {
         ball.life -= slice;
         if (this.hitStop > 0) break;
       }
-      if (ball.life > 0) this.balls[survivors++] = ball;
+      if (ball.life > 0) {
+        this.kineticWake(ball, dt);
+        this.balls[survivors++] = ball;
+      }
       else {
         this.spawnOccupancy--;
-        if (!ball.mini && this.stats.perpetual) {
-          const heading = Math.atan2(ball.vy, ball.vx);
-          this.queuePulse(ball, heading - .38, true);
-          this.queuePulse(ball, heading + .38, true);
-        }
+        this.expireKineticBall(ball);
       }
       if (this.hitStop > 0) {
         // The remaining balls are still alive and resume after the hit-stop.

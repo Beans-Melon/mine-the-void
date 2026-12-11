@@ -34,9 +34,16 @@ function mountSkillMenu(world, audio, cancelInput) {
   const mapScale = () => camera.zoom * Math.min(1.55, Math.min(width, height) / 600);
 
   for (const node of SKILL_NODES) {
+    const kinetic = node.branch === 'KINETIC';
+    const row = typeof node.tier === 'number' ? node.tier - 1 : 0;
+    const sectorSlot = kinetic && node.slot < 18 ? KINETIC_NODES.filter(skill => skill.tier === node.tier).indexOf(node) : 0;
     const isArsenalFork = node.branch === 'ARSENAL' && (node.slot === 1 || node.slot === 2);
-    const radius = isArsenalFork ? 350 : [165, 300, 433, 556][node.slot];
-    const theta = angleFor(node.branch) + (isArsenalFork ? (node.slot === 1 ? -.23 : .23) : 0);
+    const radius = kinetic ? (node.slot === 18 ? 530 : node.slot === 19 ? 600 :
+      [160, 282, 408][row] + (sectorSlot % 2) * 24)
+      : isArsenalFork ? 350 : [165, 300, 433, 556][node.slot];
+    const spread = kinetic && node.slot < 18 ? (sectorSlot - 2.5) * (.11 + row * .025)
+      : isArsenalFork ? (node.slot === 1 ? -.23 : .23) : 0;
+    const theta = angleFor(node.branch) + spread;
     locations.set(node.id, { x: Math.cos(theta) * radius, y: Math.sin(theta) * radius });
   }
 
@@ -260,7 +267,7 @@ function mountSkillMenu(world, audio, cancelInput) {
     const maxed = earned === node.maxRank;
     const color = colors.get(node.branch);
     const active = node === selected;
-    const radius = active ? 24 : node.tier === 'CAPSTONE' ? 20 : 16;
+    const radius = active ? 20 : node.tier === 'CAPSTONE' || node.tier === 'PRESTIGE' ? 20 : node.branch === 'KINETIC' ? 11 : 16;
     ctx.globalAlpha = active || (info.matches && (info.available || earned)) ? 1 : info.matches ? .56 : .12;
     ctx.fillStyle = earned ? '#19323d' : '#09151f';
     ctx.shadowColor = color;

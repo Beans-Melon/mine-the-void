@@ -11,69 +11,34 @@ const LEGACY_SKILLS = Object.freeze({
 const RETIRED_CAPSTONES = new Set(["juggernaut_overdrive","light_speed_annihilator","supermassive_collapse","apocalypse_cascade","singularity_laser","god_of_the_void"]);
 const RETIRED_PRESTIGE = new Set(["infinite_momentum","infinite_velocity","infinite_swarm","infinite_gravity","infinite_ordnance","infinite_wavelength","infinite_fortune","infinite_architect"]);
 const SKILL_BRANCHES = [{"id":"KINETIC","color":"#38F6FF","name":"Kinetic"},{"id":"BALLISTICS","color":"#E0FFFF","name":"Ballistics"},{"id":"ARSENAL","color":"#FF47A3","name":"Arsenal"},{"id":"EXCAVATION","color":"#FFD166","name":"Excavation"}];
-const SKILL_NODES = [
-  {
-    "id": "velocity_coil",
-    "branch": "KINETIC",
-    "tier": 1,
-    "name": "Velocity Coil",
-    "maxRank": 5,
-    "costPerRank": 1,
-    "prerequisites": [],
-    "description": "Drive a faster orbit. Ball speed increases by 12% of base speed per rank.",
-    "slot": 0,
-    "group": 0,
-    "effect": "velocity_coil",
-    "increment": 1
-  },
-  {
-    "id": "superball_alloy",
-    "branch": "KINETIC",
-    "tier": 2,
-    "name": "Superball Alloy",
-    "maxRank": 3,
-    "costPerRank": 1,
-    "prerequisites": [
-      "velocity_coil"
-    ],
-    "description": "Temper the shell. Each rank adds six seconds to all balls.",
-    "slot": 1,
-    "group": 0,
-    "effect": "superball_alloy",
-    "increment": 1
-  },
-  {
-    "id": "ricochet_amplifier",
-    "branch": "KINETIC",
-    "tier": 3,
-    "name": "Ricochet Amplifier",
-    "maxRank": 3,
-    "costPerRank": 2,
-    "prerequisites": [
-      "superball_alloy"
-    ],
-    "description": "Bank energy from wall and tile bounces. The next direct impact after a charge deals double damage.",
-    "slot": 2,
-    "group": 0,
-    "effect": "ricochet_amplifier",
-    "increment": 1
-  },
-  {
-    "id": "perpetual_motion",
-    "branch": "KINETIC",
-    "tier": "CAPSTONE",
-    "name": "Perpetual Motion",
-    "maxRank": 1,
-    "costPerRank": 3,
-    "prerequisites": [
-      "ricochet_amplifier"
-    ],
-    "description": "Direct gold hits restore two seconds. Expired full-sized balls split into two Mini Pulses with four seconds of life and 125% speed.",
-    "slot": 3,
-    "group": 0,
-    "effect": "perpetual_motion",
-    "increment": 1
-  },
+const KINETIC_NODES = `velocity_coil|Velocity Coil|10|8% speed per rank
+superball_alloy|Superball Alloy|10|3 seconds of lifespan per rank
+aero_core|Aero-Core|5|15% less sharp-angle damping per rank
+wall_capacitor|Wall Capacitor|5|Wall bounces grant 10% speed and 0.3 seconds of life
+slipstream_wake|Slipstream Wake|5|Above 800 px/s grazed tiles take 1 HP/s
+kinetic_battering_ram|Kinetic Battering Ram|5|15% extra damage per rank against tiles above 15 HP
+ricochet_amplifier|Ricochet Amplifier|8|Every 11 minus rank bounces primes a 2.5× hit
+momentum_conservation|Momentum Conservation|5|Refunds 0.15 seconds per rank on tile breaks
+gyroscopic_spin|Gyroscopic Spin|5|Steers up to 4° per rank toward nearby solid tiles
+hyper_elasticity|Hyper-Elasticity|5|Adds 20% ball damage every fifteen bounces
+twin_split_trajectory|Twin-Split Trajectory|5|2% per rank to clone at half life on a wall bounce
+kinetic_echo|Kinetic Echo|5|Bounce echoes detonate for 1.5 HP after 0.3 seconds
+terminal_velocity|Terminal Velocity|5|Above 1,500 px/s, 35% chance to deal 2.5× damage
+shard_fission|Shard Fission|5|Expiring balls split into 2–6 three-second micro-shards with 1 base HP
+pinball_bumper|Pinball Bumper|5|Consecutive tile bounces build up to double damage
+shatter_impact|Shatter Impact|5|Splashes 25%–100% of excess damage to a solid neighbor
+perpetual_engine|Perpetual Engine|5|Gold hits restore one second per rank
+kinetic_resonance|Kinetic Resonance|5|Every 50 bounces strikes around the cursor
+juggernaut_overdrive|Juggernaut Overdrive|1|Every tenth bounce primes a 4× orb that pierces tiles below 5 HP
+infinite_momentum|Infinite Momentum|0|2% speed and 0.25 seconds of lifespan per rank`.split('\n').map((entry, slot, rows) => {
+  const [id, name, max, description] = entry.split('|');
+  const tier = [1, 2, 1, 1, 1, 1, 3, 1, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 'CAPSTONE', 'PRESTIGE'][slot];
+  const parent = slot === 0 ? [] : slot < 6 || slot === 7 ? ['velocity_coil'] : slot === 6 ? ['superball_alloy']
+    : slot === 12 ? ['aero_core']
+    : slot < 18 ? [rows[slot - 6].split('|')[0]] : slot === 18 ? ['terminal_velocity', 'perpetual_engine'] : ['juggernaut_overdrive'];
+  return { id, name, maxRank: Number(max) || Infinity, description, slot, tier, branch: 'KINETIC', prerequisites: parent, effect: id, increment: 1 };
+});
+const SKILL_NODES = [...KINETIC_NODES, ...[
   {
     "id": "overclocked_trigger",
     "branch": "BALLISTICS",
@@ -261,18 +226,23 @@ const SKILL_NODES = [
     "effect": "golden_jackpot",
     "increment": 1
   }
-];
+]];
 const SKILLS_BY_ID = Object.fromEntries(SKILL_NODES.map(node => [node.id, node]));
-const emptyRanks = () => Object.fromEntries(SKILL_NODES.map(node => [node.id, 0]));
+const emptyRanks = () => Object.fromEntries([...SKILL_NODES.map(node => [node.id, 0]), ['perpetual_motion', 0]]);
 
-const LOWER_TIER_SPEND = Object.freeze({ 1: 0, 2: 2, 3: 5, CAPSTONE: 9 });
+const LOWER_TIER_SPEND = Object.freeze({ 1: 0, 2: 2, 3: 5, CAPSTONE: 9, PRESTIGE: 0 });
 
+function rankPrice(node, rank) {
+  if (node.branch !== 'KINETIC') return node.costPerRank;
+  if (node.tier === 'PRESTIGE') return 10 + rank * 3;
+  return node.tier === 'CAPSTONE' ? 15 : RANK_COSTS[rank];
+}
 function lowerTierSpend(node, ranks) {
   const targetTier = node.tier === 'CAPSTONE' ? 4 : node.tier;
   let spent = 0;
   for (const lower of SKILL_NODES) {
     if (lower.branch === node.branch && typeof lower.tier === 'number' && lower.tier < targetTier) {
-      spent += (ranks[lower.id] || 0) * lower.costPerRank;
+      for (let rank = 0; rank < (ranks[lower.id] || 0); rank++) spent += rankPrice(lower, rank);
     }
   }
   return spent;
@@ -292,27 +262,43 @@ function skillCost(id, ranks, points) {
     const shortfall = Math.max(0, minimum - spent);
     const reason = shortfall ? 'Spend ' + shortfall + ' more ' + (shortfall === 1 ? 'point' : 'points') + ' in lower tiers'
       : requirements[requirements.length - 1];
-    return { available: false, reason, progress: requirements.join(' · '), cost: node.costPerRank };
+    return { available: false, reason, progress: requirements.join(' · '), cost: rankPrice(node, ranks[id] || 0) };
   }
-  const available = points >= node.costPerRank;
-  return { available, reason: available ? 'Available' : 'Not enough upgrade points', cost: node.costPerRank };
+  const available = points >= rankPrice(node, ranks[id] || 0);
+  return { available, reason: available ? 'Available' : 'Not enough upgrade points', cost: rankPrice(node, ranks[id] || 0) };
 }
 
 function affordableRanks(node, rank, points, bulk) {
-  const count = Math.min(bulk ? Math.floor(points / node.costPerRank) : 1, node.maxRank - rank);
-  return { count, spent: count * node.costPerRank };
+  if (!bulk) return { count: 1, spent: rankPrice(node, rank) };
+  if (node.tier === 'PRESTIGE') {
+    let low = 0, high = Math.min(Number.MAX_SAFE_INTEGER - rank, Math.floor(points / rankPrice(node, rank)));
+    const price = count => count * (rankPrice(node, rank) + 1.5 * (count - 1));
+    while (low < high) {
+      const mid = low + Math.ceil((high - low) / 2);
+      if (price(mid) <= points) low = mid;
+      else high = mid - 1;
+    }
+    return { count: low, spent: price(low) };
+  }
+  let count = 0, spent = 0;
+  while (rank + count < node.maxRank && spent + rankPrice(node, rank + count) <= points) {
+    spent += rankPrice(node, rank + count++);
+  }
+  return { count, spent };
 }
 
-function validRanks(ranks) {
-  return ranks && typeof ranks === 'object' && !Array.isArray(ranks) &&
-    SKILL_NODES.every(node => Number.isSafeInteger(ranks[node.id]) &&
-      ranks[node.id] >= 0 && ranks[node.id] <= node.maxRank);
+function validRanks(ranks, previous = false) {
+  if (!ranks || typeof ranks !== 'object' || Array.isArray(ranks)) return false;
+  return SKILL_NODES.every(node => {
+    const rank = ranks[node.id] ?? (previous && !Object.hasOwn(LEGACY_SKILLS, node.id) ? 0 : undefined);
+    return Number.isSafeInteger(rank) && rank >= 0 && rank <= node.maxRank;
+  }) && [undefined, 0, 1].includes(ranks.perpetual_motion);
 }
 
 function refundRetiredSkills(ranks, spent) {
   let refund = 0;
   for (const [id, rank] of Object.entries(ranks)) {
-    if (!Number.isSafeInteger(rank) || rank <= 0 || Object.hasOwn(SKILLS_BY_ID, id)) continue;
+    if (!Number.isSafeInteger(rank) || rank <= 0 || Object.hasOwn(LEGACY_SKILLS, id)) continue;
     if (RETIRED_PRESTIGE.has(id)) refund += rank * (10 + 1.5 * (rank - 1));
     else if (RETIRED_CAPSTONES.has(id)) refund += 15;
     else refund += RANK_COSTS.slice(0, rank).reduce((sum, cost) => sum + cost, 0);
@@ -336,11 +322,12 @@ function computeSkillModifiers(ranks) {
   const juggernaut = n('juggernaut'), annihilator = n('annihilator'), apocalypse = n('apocalypse');
   const laser = n('laser'), architect = n('architect'), collapse = n('collapse');
   return Object.freeze({
-    speed: 450 * (1 + .12 * n('velocity_coil') + cap('speed', 1.3)),
+    kinetic: Object.freeze(Object.fromEntries(KINETIC_NODES.map(node => [node.id, ranks[node.id] || 0]))),
+    speed: 450 * (1 + .08 * n('velocity_coil') + .02 * n('infinite_momentum')),
     fireRate: 2 * (1 + .2 * n('overclocked_trigger') + cap('fire', 2)),
-    lifespan: 12 + 6 * n('superball_alloy') + cap('life', 40),
+    lifespan: 12 + 3 * n('superball_alloy') + .25 * n('infinite_momentum'),
     damage: 1 + cap('damage', 2.5) + .35 * architect,
-    pulseDamage: 1 + cap('pulseDamage', 2) + .5 * juggernaut,
+    pulseDamage: 1 + cap('pulseDamage', 2),
     tachyonSpeed: 3.2 * (1 + cap('tachyonSpeed', .85)),
     tachyonHP: .5 + n('tachyonHP'),
     tachyonDamage: 1 + cap('tachyonDamage', 1) + .65 * annihilator,
@@ -356,9 +343,9 @@ function computeSkillModifiers(ranks) {
     phaseCost: Math.max(5, 22 - 2 * capacitor - Math.floor(n('phaseDiscount'))),
     homingThreshold: [.98, .95, .90][gravity], homingBlend: [.2, .3, .4][gravity],
     sonarRadius: [0, 5, 9, 14][ranks.seismic_sonar || 0] + cap('sonar', 28),
-    ricochetInterval: ricochet ? Math.max(2, 8 - ricochet - juggernaut) : 0,
+    ricochetInterval: ricochet ? 11 - ricochet : 0,
     battery: n('deep_void_battery'), volatileRank: n('volatile_core'), twinRank: n('twin_barrel_cursor'),
-    perpetual: !!n('perpetual_motion'), jackpot: !!n('golden_jackpot'), bulletHell: !!n('bullet_hell_void'),
+    perpetual: !!ranks.perpetual_motion, jackpot: !!n('golden_jackpot'), bulletHell: !!n('bullet_hell_void'),
     reaction: !!(n('singularity_reaction') || laser), phasePrism: !!n('phasePrism'),
     siphon: Math.min(.6, .05 * n('kinetic_siphon') + n('siphon')),
     capBonus: 1 + cap('overflow', 5) + architect,
@@ -395,5 +382,23 @@ const SPECIAL_EFFECTS = {
   gravity_well:[r => [98,95,90][r]+'% cleared threshold','Lets wall ricochets seek remaining tiles earlier.'],
   golden_jackpot:[r => r?'Up to 100 extra gold tiles and 7×7 strikes':'Inactive','Plants extra treasure once per world. Clearing gold unleashes a shockwave.'],
 };
-function skillStat(node, rank) { return SPECIAL_EFFECTS[node.id][0](rank); }
-function skillDescription(node) { return SPECIAL_EFFECTS[node.id][1]; }
+function skillStat(node, rank) {
+  if (node.branch !== 'KINETIC') return SPECIAL_EFFECTS[node.id][0](rank);
+  if (!rank) return 'Inactive';
+  switch (node.id) {
+    case 'velocity_coil': return '+' + 8 * rank + '% base speed';
+    case 'superball_alloy': return (12 + 3 * rank) + ' s of base lifespan';
+    case 'aero_core': return (15 * rank) + '% less damping';
+    case 'ricochet_amplifier': return '2.5× every ' + (11 - rank) + ' bounces';
+    case 'kinetic_battering_ram': return '+' + 15 * rank + '% damage above 15 HP';
+    case 'momentum_conservation': return '+' + (.15 * rank).toFixed(2) + ' s per tile';
+    case 'gyroscopic_spin': return 'Up to ' + 4 * rank + '° of steering';
+    case 'twin_split_trajectory': return 2 * rank + '% clone chance';
+    case 'shard_fission': return (rank + 1) + ' micro-shards';
+    case 'shatter_impact': return Math.round(25 + 18.75 * (rank - 1)) + '% of overkill';
+    case 'perpetual_engine': return '+' + rank + ' s on gold hits';
+    case 'infinite_momentum': return '+' + 2 * rank + '% speed and +' + .25 * rank + ' s lifespan';
+    default: return 'Rank ' + rank + ' · ' + node.description;
+  }
+}
+function skillDescription(node) { return node.branch === 'KINETIC' ? node.description : SPECIAL_EFFECTS[node.id][1]; }
