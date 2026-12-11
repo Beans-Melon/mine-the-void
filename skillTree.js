@@ -265,13 +265,34 @@ const SKILL_NODES = [
 const SKILLS_BY_ID = Object.fromEntries(SKILL_NODES.map(node => [node.id, node]));
 const emptyRanks = () => Object.fromEntries(SKILL_NODES.map(node => [node.id, 0]));
 
+const LOWER_TIER_SPEND = Object.freeze({ 1: 0, 2: 2, 3: 5, CAPSTONE: 9 });
+
+function lowerTierSpend(node, ranks) {
+  const targetTier = node.tier === 'CAPSTONE' ? 4 : node.tier;
+  let spent = 0;
+  for (const lower of SKILL_NODES) {
+    if (lower.branch === node.branch && typeof lower.tier === 'number' && lower.tier < targetTier) {
+      spent += (ranks[lower.id] || 0) * lower.costPerRank;
+    }
+  }
+  return spent;
+}
+
 function skillCost(id, ranks, points) {
   const node = Object.hasOwn(SKILLS_BY_ID, id) && SKILLS_BY_ID[id];
   if (!node) return { available: false, reason: 'Unknown skill' };
   if (ranks[id] >= node.maxRank) return { available: false, reason: 'Max rank' };
   const missing = node.prerequisites.filter(key => !ranks[key]);
-  if (!ranks[id] && missing.length) {
-    return { available: false, reason: 'Requires ' + missing.map(key => SKILLS_BY_ID[key].name).join(' and '), cost: node.costPerRank };
+  const minimum = LOWER_TIER_SPEND[node.tier];
+  const spent = lowerTierSpend(node, ranks);
+  const requirements = [];
+  if (minimum) requirements.push(spent + ' / ' + minimum + ' points in lower tiers');
+  if (missing.length) requirements.push('Requires ' + missing.map(key => SKILLS_BY_ID[key].name).join(' and '));
+  if (spent < minimum || missing.length) {
+    const shortfall = Math.max(0, minimum - spent);
+    const reason = shortfall ? 'Spend ' + shortfall + ' more ' + (shortfall === 1 ? 'point' : 'points') + ' in lower tiers'
+      : requirements[requirements.length - 1];
+    return { available: false, reason, progress: requirements.join(' · '), cost: node.costPerRank };
   }
   const available = points >= node.costPerRank;
   return { available, reason: available ? 'Available' : 'Not enough upgrade points', cost: node.costPerRank };

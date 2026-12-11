@@ -11,6 +11,7 @@ function mountSkillMenu(world, audio, cancelInput) {
   const allocate = byId('skill-allocate');
   const bulk = byId('skill-allocate-max');
   const refund = byId('respec');
+  const status = byId('skill-purchase-status');
   const tabs = byId('skill-jumps');
   const picker = byId('skill-picker');
   const locations = new Map();
@@ -148,9 +149,12 @@ function mountSkillMenu(world, audio, cancelInput) {
     byId('skill-description').textContent = skillDescription(node);
     byId('skill-current').textContent = skillStat(node, rank);
     byId('skill-next').textContent = rank === node.maxRank ? 'Max rank' : skillStat(node, rank + 1);
-    byId('skill-requirements').textContent = info.reason + (info.cost ? ' · ' + info.cost + ' points' : '');
-    allocate.disabled = !info.available;
-    bulk.disabled = !info.available;
+    const cost = info.cost ? ' · ' + info.cost + (info.cost === 1 ? ' point' : ' points') : '';
+    byId('skill-purchase-name').textContent = node.name;
+    byId('skill-requirements').textContent = info.reason + (info.progress ? ' · ' + info.progress : '') + cost;
+    allocate.textContent = info.cost ? 'Allocate · ' + info.cost + ' pt' : 'Allocate rank';
+    allocate.setAttribute('aria-disabled', String(!info.available));
+    bulk.setAttribute('aria-disabled', String(!info.available));
     const links = byId('skill-prerequisites');
     links.replaceChildren();
     for (const [id, bridge] of [...node.prerequisites.map(id => [id, false]), ...(node.bridge ? [[node.bridge, true]] : [])]) {
@@ -200,10 +204,27 @@ function mountSkillMenu(world, audio, cancelInput) {
   }
 
   function purchase(node, max = false) {
-    audio.unlock();
-    world.buy(node.id, max);
+    const eligibility = skillCost(node.id, world.ranks, world.points);
+    if (!eligibility.available) {
+      const hint = world.points === 0 && eligibility.reason === 'Not enough upgrade points'
+        ? 'Mine gold treasure for upgrade points.'
+        : eligibility.reason + (eligibility.reason === 'Not enough upgrade points' ? ' · ' + eligibility.cost + ' needed' : '');
+      status.textContent = hint;
+      return;
+    }
+    const before = world.ranks[node.id];
+    const pointsBefore = world.points;
+    // Audio is optional so an unavailable audio context cannot block a purchase.
+    try { audio.unlock(); } catch {}
+    if (!world.buy(node.id, max)) {
+      status.textContent = 'Rank unavailable. Select the skill again to see its requirements.';
+      return;
+    }
+    if (filter.checked && !skillCost(node.id, world.ranks, world.points).available) filter.checked = false;
     selected = node;
     refresh();
+    status.textContent = node.name + ' · rank ' + before + ' → ' + world.ranks[node.id] +
+      ' · ' + (pointsBefore - world.points) + ' spent';
   }
 
   function drawConnections() {
@@ -337,7 +358,12 @@ function mountSkillMenu(world, audio, cancelInput) {
   picker.addEventListener('change', () => focusNode(SKILLS_BY_ID[picker.value]));
   allocate.addEventListener('click', () => purchase(selected));
   bulk.addEventListener('click', () => purchase(selected, true));
-  refund.addEventListener('click', () => { audio.unlock(); world.respec(); refresh(); });
+  refund.addEventListener('click', () => {
+    try { audio.unlock(); } catch {}
+    const points = world.respec();
+    refresh();
+    status.textContent = points ? 'Refunded ' + points + ' upgrade ' + (points === 1 ? 'point.' : 'points.') : '';
+  });
   search.addEventListener('input', refresh);
   filter.addEventListener('change', refresh);
   search.addEventListener('keydown', event => {
@@ -354,13 +380,7 @@ function mountSkillMenu(world, audio, cancelInput) {
   });
   canvas.addEventListener('pointermove', event => {
     const at = point(event);
-    if (!pointers.has(event.pointerId)) {
-      if (event.pointerType === 'mouse') {
-        const node = hit(at);
-        if (node && node !== selected) select(node);
-      }
-      return;
-    }
+    if (!pointers.has(event.pointerId)) return;
     pointers.set(event.pointerId, at);
     if (pinch && pointers.size === 2) {
       const next = pinchState();
@@ -411,6 +431,7 @@ function mountSkillMenu(world, audio, cancelInput) {
   function toggle() {
     if (dialog.open) { dialog.close(); return; }
     cancelInput();
+    status.textContent = '';
     refresh();
     dialog.showModal();
     resize();

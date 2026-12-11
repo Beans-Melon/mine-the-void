@@ -12,14 +12,8 @@ const { MineWorld, WORLD, CELL_COUNT, TREASURE_COUNT, SKILL_NODES, getComputedSt
   '({ MineWorld, WORLD, CELL_COUNT, TREASURE_COUNT, SKILL_NODES, getComputedStats, MAX_AUTO_BALLS, MAX_TOTAL_BALLS, HP_UNITS, TILE_TYPE, BURIED_COUNTS, VOID_RELICS })', sandbox);
 
 function purchaseJackpot(world) {
-  function purchasePrerequisites(id) {
-    const node = SKILL_NODES.find(candidate => candidate.id === id);
-    for (const prerequisite of node.prerequisites) {
-      if (!world.ranks[prerequisite]) purchasePrerequisites(prerequisite);
-    }
-    assert.ok(world.buy(id));
-  }
-  purchasePrerequisites('golden_jackpot');
+  for (const id of ['deep_void_battery', 'deep_void_battery', 'seismic_sonar', 'seismic_sonar',
+    'seismic_sonar', 'gravity_well', 'gravity_well', 'golden_jackpot']) assert.ok(world.buy(id));
 }
 
 function emptyField(world) {
@@ -165,9 +159,10 @@ test('cooldown throttles shots, life upgrades extend active balls, and expired b
   const origin = { x: 100, y: 100 };
   assert.ok(world.fire(0, origin, 0));
   assert.equal(world.fire(0, origin, 0), false);
-  world.points = 2;
-  world.buy('velocity_coil');
-  world.buy('superball_alloy');
+  world.points = 3;
+  assert.ok(world.buy('velocity_coil'));
+  assert.ok(world.buy('velocity_coil'));
+  assert.ok(world.buy('superball_alloy'));
   assert.equal(world.balls[0].life, 18);
   world.balls[0].life = .005;
   world.advance(.01);
@@ -233,7 +228,8 @@ test('ricochet charge strips two layers, gold extends life, and only full-sized 
   const world = new MineWorld();
   emptyField(world);
   world.points = 20;
-  for (const id of ['velocity_coil', 'superball_alloy', 'ricochet_amplifier', 'perpetual_motion']) assert.ok(world.buy(id));
+  assert.ok(world.buy('velocity_coil', true));
+  for (const id of ['superball_alloy', 'superball_alloy', 'ricochet_amplifier', 'perpetual_motion']) assert.ok(world.buy(id));
   world.grid[20][20] = 40;
   world.treasures.add(20 * WORLD.columns + 20);
   const ball = world.makeBall(0, { x: 300, y: 300 }, 0);
@@ -242,7 +238,7 @@ test('ricochet charge strips two layers, gold extends life, and only full-sized 
   world.impact(ball, 20, 20);
   assert.equal(ball.charged, false);
   assert.equal(world.grid[20][20], 32);
-  assert.equal(ball.life, 20);
+  assert.equal(ball.life, 26);
   world.balls.push(ball);
   ball.life = .001;
   world.advance(.01);
@@ -260,10 +256,8 @@ test('Twin-Barrel, held fire, and the 25th-trigger Nova combine with Siphon', ()
   const world = new MineWorld(() => {}, () => 0);
   emptyField(world);
   world.points = 40;
-  for (const id of ['overclocked_trigger', 'twin_barrel_cursor', 'twin_barrel_cursor',
-    'kinetic_siphon']) assert.ok(world.buy(id));
-  world.ranks.bullet_hell_void = 1;
-  world.updateStats();
+  for (const id of ['overclocked_trigger', 'overclocked_trigger', 'twin_barrel_cursor', 'twin_barrel_cursor',
+    'kinetic_siphon', 'kinetic_siphon', 'bullet_hell_void']) assert.ok(world.buy(id));
   const origin = { x: 900, y: 450 };
   assert.ok(world.fire(0, origin, 0, 3));
   assert.equal(world.balls.length, 3);
@@ -285,7 +279,7 @@ test('Arsenal upgrades change Nova geometry, Phase corridor and Singularity cool
   const world = new MineWorld();
   emptyField(world);
   world.points = 40;
-  for (const id of ['capacitor_efficiency', 'volatile_core', 'volatile_core', 'volatile_core',
+  for (const id of ['capacitor_efficiency', 'capacitor_efficiency', 'volatile_core', 'volatile_core', 'volatile_core',
     'quantum_tunneling', 'quantum_tunneling', 'quantum_tunneling', 'singularity_reaction']) assert.ok(world.buy(id));
   for (let row = 15; row <= 25; row++) world.grid[row].fill(40, 15, 26);
   const nova = world.makeBall(1, { x: 300, y: 300 }, 0);
@@ -307,8 +301,6 @@ test('armored mining, earlier cleanup, and Golden Jackpot shockwaves work in one
   const world = new MineWorld();
   world.points = 40;
   purchaseJackpot(world);
-  assert.ok(world.buy('deep_void_battery'));
-  assert.ok(world.buy('gravity_well'));
   assert.equal(world.cleanupStart, 194400);
   const center = [...world.treasures].find(index => {
     const row = Math.floor(index / WORLD.columns), col = index % WORLD.columns;
@@ -591,4 +583,35 @@ test('the near-axis edge collision stays within the arena and terminates', () =>
   assert.ok(ball.x < WORLD.width);
   world.stepBall(ball, .01);
   assert.ok(ball.vx < 0 && ball.x < WORLD.width);
+});
+
+test('lower-tier spending is branch-local, weighted by cost, and shared by Buy max', () => {
+  const w = new MineWorld();
+  w.points = 100;
+  assert.ok(w.buy('deep_void_battery', true));
+  assert.ok(w.buy('velocity_coil'));
+  assert.equal(w.buy('superball_alloy', true), false);
+  assert.ok(w.buy('velocity_coil'));
+  assert.ok(w.buy('superball_alloy', true));
+  assert.ok(w.buy('ricochet_amplifier'));
+  assert.equal(w.buy('perpetual_motion'), false);
+  assert.ok(w.buy('ricochet_amplifier'));
+  assert.ok(w.buy('perpetual_motion'));
+  assert.equal(w.respec(), 16);
+  assert.equal(w.points, 100);
+  assert.equal(w.buy('perpetual_motion'), false);
+});
+
+test('a save with ranks below the new threshold keeps the effects and must meet the gate for new purchases', () => {
+  const w = new MineWorld();
+  const saved = w.snapshot();
+  Object.assign(saved.ranks, { velocity_coil: 1, superball_alloy: 1 });
+  saved.points = 8;
+  saved.skillSpent = 2;
+  assert.ok(w.restore(saved));
+  assert.equal(w.lifespan, 18);
+  assert.equal(w.buy('superball_alloy', true), false);
+  assert.ok(w.buy('velocity_coil'));
+  assert.ok(w.buy('superball_alloy', true));
+  assert.equal(w.lifespan, 30);
 });

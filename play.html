@@ -77,7 +77,7 @@
   <dialog id="skill-dialog" aria-labelledby="skill-title">
     <div class="skill-shell">
       <header class="skill-heading">
-        <div class="skill-balance"><span class="gold"><output id="skill-points">0</output> upgrade points</span><button id="respec" type="button">Reset Void (Free)</button></div>
+        <div class="skill-balance"><span class="gold" title="Mine gold for upgrade points. Charge pays for shots."><output id="skill-points">0</output> upgrade points</span><button id="respec" type="button">Reset Void (Free)</button></div>
         <h2 id="skill-title">Mine the Void <span>4 constellations · 16 skills</span></h2>
         <button id="skill-close" type="button">Close <kbd>Esc</kbd></button>
       </header>
@@ -104,14 +104,20 @@
           <p id="skill-rank"></p>
           <p id="skill-description"></p>
           <dl><dt>Current</dt><dd id="skill-current"></dd><dt>Next rank</dt><dd id="skill-next"></dd></dl>
-          <p id="skill-requirements"></p>
           <div id="skill-prerequisites"></div>
-          <div class="skill-purchases">
-            <button id="skill-allocate" type="button">Allocate rank</button>
-            <button id="skill-allocate-max" type="button" title="Shift-click a skill to buy all affordable ranks">Buy max</button>
-          </div>
         </section>
       </div>
+      <footer class="skill-purchase-bar">
+        <div>
+          <strong id="skill-purchase-name"></strong>
+          <p id="skill-requirements"></p>
+        </div>
+        <div class="skill-purchases">
+          <button id="skill-allocate" type="button">Allocate rank</button>
+          <button id="skill-allocate-max" type="button" title="Shift-click a skill to buy all affordable ranks">Buy max</button>
+        </div>
+        <p id="skill-purchase-status" role="status"></p>
+      </footer>
     </div>
   </dialog>
   <dialog id="codex-dialog" aria-labelledby="codex-title">
