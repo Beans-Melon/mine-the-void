@@ -23,7 +23,7 @@ Open the version with your progress and choose **Export save**. In the destinati
 | 1, 2, 3, 4 | Select Pulse, Nova, Phase, or Tachyon |
 | Q, E, or right-click | Cycle through affordable shots |
 | C | Open or close the Void Codex |
-| Tab | Open or close the skill tree. Use arrow keys to navigate it and Enter to activate a button. |
+| Tab | Open the Skill Web. Use the arrow keys to select a skill, Enter to buy a rank, and Esc to close. |
 | Mouse wheel, pinch, or + and − | Zoom. Select Map to show the entire world. |
 | Shift-drag, middle-drag, or two-finger drag | Pan while zoomed in |
 
@@ -41,11 +41,13 @@ Open the version with your progress and choose **Export save**. In the destinati
 | Phase | 22 charge | Pierces for 5 HP per tile and loses 0.35 seconds of life per hit |
 | Tachyon | Free | Ricochets at 3.2× Pulse speed, dealing 0.5 HP per hit |
 
-## Skill tree and saves
+## Skill Web and saves
 
-Only skills with their prerequisites unlocked can be ranked up. The overlay pauses the world while open. The inspector shows the current effect, the next rank, and the point cost.
+The radial Skill Web has 160 skills across eight constellations. Drag to pan, scroll or pinch to zoom, and use the constellation tabs to jump. Search by skill or constellation, or enable Affordable only. Select a node to see its requirements, rank effects, and cost. Shift-click or use Buy max to buy all affordable ranks. The world pauses while the web is open.
 
-Deep Void Battery awards one extra charge per rank on tiles starting above 20 HP. Golden Jackpot adds up to 100 treasures once per world. The added treasures stay in the world after a respec. Their shockwave requires the skill to be active. Saves from the previous upgrade system refund the old ranks as upgrade points.
+Tier 3 bridges open paths between constellations. Standard prices rise by rank, capstones cost 15 points, and uncapped Prestige starts at 10 points with a 3-point increase per rank. Reset Void refunds exactly what you paid, including purchases from older saves.
+
+Deep Void Battery awards one extra charge on tiles starting above 20 HP. Golden Jackpot adds up to 100 treasures once per world. The added treasures stay in the world after a respec. Their shockwave requires the skill to be active. Saves from the previous upgrade system refund the old ranks as upgrade points.
 
 ## Buried elements and the Void Codex
 

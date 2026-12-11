@@ -237,7 +237,7 @@ function gameEvent(event, data) {
     showNotice('World cleared · 216,000 tiles', 5);
   } else if (event === 'nova' || event === 'singularity' || event === 'jackpot' || event === 'mine-blast' || event === 'prism') {
     if (visible && rings.length < 24) {
-      const duration = event === 'nova' ? (world.ranks.singularity_reaction ? .45 : .22) : .4;
+      const duration = event === 'nova' ? (world.stats.reaction ? .45 : .22) : .4;
       const radius = data.radius ?? 3;
       rings.push({ x: (data.col + .5) * tile, y: (data.row + .5) * tile, life: duration, duration, radius, event });
       if (event !== 'nova') burst((data.col + .5) * tile, (data.row + .5) * tile,
@@ -724,7 +724,7 @@ document.addEventListener('keydown', event => {
     return;
   }
   if (codexMenu.open) return;
-  if (key === 'tab' && !event.shiftKey && (skillMenu.open || event.target === canvas ||
+  if (key === 'tab' && !event.shiftKey && !skillMenu.open && (event.target === canvas ||
       event.target === document.body || event.target.closest?.('#open-skills'))) {
     event.preventDefault();
     if (!event.repeat) skillMenu.toggle();

@@ -6,7 +6,9 @@ const MAX_AUTO_BALLS = 200;
 const MAX_TOTAL_BALLS = 280;
 const STANDARD_HP = 20;
 const HP_UNITS = 2;
-const SAVE_VERSION = 4;
+const SAVE_VERSION = 5;
+const AUTO_MODES = [0, 1, 3];
+const NEIGHBORS = [[1, 0], [0, 1], [-1, 0], [0, -1], [1, 1], [-1, 1], [-1, -1], [1, -1]];
 const TREASURE_COUNT = 300;
 const SHOTS = [
   { name: 'Pulse', cost: 0, color: '#38F6FF', damage: 2 },
@@ -27,8 +29,9 @@ function novaDamage(rank, dx, dy) {
 function expandedNovaDamage(rank, dx, dy, expanded) {
   const damage = novaDamage(rank, dx, dy);
   if (damage || !expanded) return damage;
-  const x = dx - Math.sign(dx);
-  const y = dy - Math.sign(dy);
+  const trim = value => Math.sign(value) * Math.max(0, Math.abs(value) - expanded);
+  const x = trim(dx);
+  const y = trim(dy);
   return novaDamage(rank, x, y) ? 4 : 0;
 }
 
@@ -57,6 +60,8 @@ class MineWorld {
     this.novaZones = new Map();
     this.pendingShockwaves = [];
     this.pendingMines = [];
+    this.seedBursts = [];
+    this.autoTime = [0, 0, 0];
     this.reset();
   }
 
@@ -72,6 +77,9 @@ class MineWorld {
   clearTransient() {
     this.balls.length = this.pendingBalls.length = this.pendingShockwaves.length = this.pendingMines.length = 0;
     this.novaZones.clear();
+    this.seedBursts.length = 0;
+    this.autoTime.fill(0);
+    this.launchOrigin = null;
     this.spawnOccupancy = null;
     this.time = this.nextShot = 0;
   }
@@ -80,7 +88,9 @@ class MineWorld {
     this.seed = seed >>> 0;
     this.charge = this.points = this.pulseShots = this.damageChargeBuffer = 0;
     this.ranks = emptyRanks();
-    this.stats = getComputedStats(this.ranks);
+    this.skillSpent = 0;
+    this.openingUsed = false;
+    this.stats = computeSkillModifiers(this.ranks);
     this.extraTreasures = [];
     this.legacyGold = [];
     this.relicsAtStart = new Set(this.unlockedRelics);
@@ -191,7 +201,7 @@ class MineWorld {
       damage.push(value & 255, (value >>> 8) & 255, (value >>> 16) & 255, value >>> 24);
     }
     return { version: SAVE_VERSION, damageChargeBuffer: this.damageChargeBuffer, seed: this.seed, charge: this.charge, points: this.points, pulseShots: this.pulseShots,
-      ranks: { ...this.ranks }, extraTreasures: [...this.extraTreasures], jackpotPlanted: this.jackpotPlanted,
+      ranks: { ...this.ranks }, skillSpent: this.skillSpent, openingUsed: this.openingUsed, extraTreasures: [...this.extraTreasures], jackpotPlanted: this.jackpotPlanted,
       unlockedRelics: [...this.unlockedRelics], relicsAtStart: [...this.relicsAtStart],
       legacyGold: [...this.legacyGold], pendingMines: this.pendingMines.map(mine =>
         ({ index: mine.index, depth: mine.depth, delay: Math.max(0, mine.at - this.time) })),
@@ -199,13 +209,13 @@ class MineWorld {
   }
 
   restore(data) {
-    const deep = data?.version === SAVE_VERSION;
+    const deep = data?.version >= 4;
     const stride = deep ? 4 : 3;
     const shift = deep ? 7 : 3;
     const mask = (1 << shift) - 1;
     const packedAt = offset => data.damage[offset] + data.damage[offset + 1] * 256 +
       data.damage[offset + 2] * 65536 + (deep ? data.damage[offset + 3] * 16777216 : 0);
-    if (![1, 2, 3, SAVE_VERSION].includes(data?.version) || !Number.isInteger(data.seed) || data.seed < 0 || data.seed > 0xffffffff ||
+    if (![1, 2, 3, 4, SAVE_VERSION].includes(data?.version) || !Number.isInteger(data.seed) || data.seed < 0 || data.seed > 0xffffffff ||
         ![data.charge, data.points].every(value => Number.isSafeInteger(value) && value >= 0) ||
         !(data.damage instanceof Uint8Array) || data.damage.length % stride !== 0 ||
         data.damage.length > CELL_COUNT * stride || (deep && (!Number.isInteger(data.damageChargeBuffer) ||
@@ -214,7 +224,9 @@ class MineWorld {
     const legacy = data.version === 1;
     if (legacy && (!data.levels || !['speed', 'rate', 'life'].every(type =>
       Number.isInteger(data.levels[type]) && data.levels[type] >= 0 && data.levels[type] <= 12))) return false;
-    if (!legacy && (!validRanks(data.ranks) ||
+    if (data.version === SAVE_VERSION && (!Number.isSafeInteger(data.skillSpent) || data.skillSpent < 0 ||
+        !Number.isSafeInteger(data.points + data.skillSpent) || typeof data.openingUsed !== 'boolean')) return false;
+    if (!legacy && (!validRanks(data.ranks, data.version < SAVE_VERSION) ||
         !Number.isSafeInteger(data.pulseShots) || data.pulseShots < 0 ||
         typeof data.jackpotPlanted !== 'boolean' || !Array.isArray(data.extraTreasures) ||
         data.extraTreasures.length > 100 || new Set(data.extraTreasures).size !== data.extraTreasures.length ||
@@ -278,8 +290,11 @@ class MineWorld {
     this.points = data.points + refund;
     this.pulseShots = legacy ? 0 : data.pulseShots;
     this.ranks = legacy ? emptyRanks() : Object.fromEntries(
-      SKILL_NODES.map(node => [node.id, data.ranks[node.id]]));
-    this.stats = getComputedStats(this.ranks);
+      SKILL_NODES.map(node => [node.id, data.ranks[node.id] ?? 0]));
+    this.skillSpent = legacy ? 0 : data.version === SAVE_VERSION ? data.skillSpent :
+      Object.entries(LEGACY_SKILLS).reduce((sum, [id, [, cost]]) => sum + this.ranks[id] * cost, 0);
+    this.openingUsed = data.version === SAVE_VERSION ? data.openingUsed : this.cleared > 0;
+    this.stats = computeSkillModifiers(this.ranks);
     this.clearTransient();
     if (current) {
       for (const mine of data.pendingMines) {
@@ -296,25 +311,36 @@ class MineWorld {
     return true;
   }
 
+  speedFor(stats, mode, mini) {
+    return stats.speed * (mode === 3 ? stats.tachyonSpeed : 1) * (mini ? stats.miniSpeed : 1);
+  }
+
+  lifeFor(stats, mode, mini) {
+    return mini ? stats.miniLife : stats.lifespan + (mode === 3 ? stats.tachyonLife : mode === 2 ? stats.phaseLife : 0);
+  }
+
   updateStats() {
     const previous = this.stats;
-    this.stats = getComputedStats(this.ranks);
-    const ratio = this.speed / previous.speed;
-    const lifeDelta = this.lifespan - previous.lifespan;
+    this.stats = computeSkillModifiers(this.ranks);
     for (const ball of [...this.balls, ...this.pendingBalls]) {
+      const ratio = this.speedFor(this.stats, ball.mode, ball.mini) / this.speedFor(previous, ball.mode, ball.mini);
       ball.vx *= ratio;
       ball.vy *= ratio;
-      if (!ball.mini) ball.life = Math.max(0, ball.life + lifeDelta);
-      if (!this.stats.ricochetInterval) ball.charged = false;
+      ball.life = Math.max(0, ball.life + this.lifeFor(this.stats, ball.mode, ball.mini) -
+        this.lifeFor(previous, ball.mode, ball.mini));
+      if (!this.stats.ricochetInterval && !this.stats.wallCharge) ball.charged = false;
     }
     this.remaining.clear();
     if (this.cleared >= this.cleanupStart) this.trackRemaining();
   }
 
-  buy(id) {
+  buy(id, bulk = false) {
     if (!skillCost(id, this.ranks, this.points).available) return false;
-    this.points -= SKILLS_BY_ID[id].costPerRank;
-    this.ranks[id]++;
+    const { count, spent } = affordableRanks(SKILLS_BY_ID[id], this.ranks[id], this.points, bulk);
+    if (!count) return false;
+    this.points -= spent;
+    this.skillSpent += spent;
+    this.ranks[id] += count;
     this.updateStats();
     if (id === 'golden_jackpot' && !this.jackpotPlanted) {
       this.jackpotPlanted = true;
@@ -335,11 +361,9 @@ class MineWorld {
   }
 
   respec() {
-    let refund = 0;
-    for (const node of SKILL_NODES) {
-      refund += this.ranks[node.id] * node.costPerRank;
-    }
+    const refund = this.skillSpent;
     if (!refund) return 0;
+    this.skillSpent = 0;
     this.ranks = emptyRanks();
     this.points += refund;
     this.updateStats();
@@ -349,11 +373,11 @@ class MineWorld {
   }
 
   makeBall(mode, origin, angle, mini = false) {
-    const speed = this.speed * (SHOTS[mode].speedMultiplier ?? 1) * (mini ? 1.25 : 1);
+    const speed = this.speedFor(this.stats, mode, mini);
     return {
       x: clamp(origin.x, 0, WORLD.width - .001), y: clamp(origin.y, 0, WORLD.height - .001),
       vx: speed * Math.cos(angle), vy: speed * Math.sin(angle), mode, mini, bonusDamage: 0, playerSpecial: false,
-      life: mini ? 4 : this.lifespan, prismAt: 0, hasPrismSplit: false, bounceCount: 0, charged: false, reactionAt: 0,
+      life: this.lifeFor(this.stats, mode, mini), skillAt: 0, prismAt: 0, hasPrismSplit: false, bounceCount: 0, charged: false, reactionAt: 0,
       contact: -1, trail: new Float32Array(16), trailCount: 0, trailHead: 0,
     };
   }
@@ -363,7 +387,7 @@ class MineWorld {
     if ((this.spawnOccupancy ?? this.balls.length) + this.pendingBalls.length >= MAX_AUTO_BALLS) {
       const recipient = source?.life > 0 ? source : this.balls.find(ball => ball.life > 0)
         ?? this.pendingBalls.find(ball => ball.life > 0);
-      if (recipient) recipient.bonusDamage++;
+      if (recipient) recipient.bonusDamage += this.stats.capBonus;
       return false;
     }
     this.pendingBalls.push(createBall());
@@ -395,9 +419,9 @@ class MineWorld {
     const cost = this.shotCost(mode);
     if (!SHOTS[mode] || this.cleared === CELL_COUNT || this.time < this.nextShot ||
         this.hitStop || this.charge < cost) return false;
-    const capstone = this.ranks.bullet_hell_void;
+    const capstone = this.stats.bulletHell;
     const actualMode = mode === 0 && capstone && (this.pulseShots + 1) % 25 === 0 ? 1 : mode;
-    const spread = PULSE_SPREAD[actualMode === 0 ? this.ranks.twin_barrel_cursor : 0];
+    const spread = PULSE_SPREAD[actualMode === 0 ? this.stats.twinRank : 0];
     if (mode === 0) this.pulseShots++;
     this.charge -= cost;
     const ramp = capstone ? 1 + clamp(holdSeconds, 0, 3) / 3 : 1;
@@ -407,6 +431,13 @@ class MineWorld {
       const ball = this.makeBall(actualMode, origin, angle + degrees * Math.PI / 180);
       ball.playerSpecial = actualMode !== 0;
       this.balls.push(ball);
+    }
+    this.launchOrigin = { x: origin.x, y: origin.y, angle };
+    if (!this.openingUsed) {
+      this.openingUsed = true;
+      for (let index = 0; index < this.stats.opening; index++) {
+        this.queuePulse(origin, angle + (index - (this.stats.opening - 1) / 2) * .16);
+      }
     }
     this.onEvent('shot', { mode: actualMode });
     return true;
@@ -426,7 +457,9 @@ class MineWorld {
     const goldValue = treasure ? this.goldValue[index] || 1 : 0;
     const type = this.specialType[index];
     if (!health) {
-      this.charge += 1 + (this.maxHealth[index] >= 4 ? this.ranks.deep_void_battery : 0);
+      const yieldBonus = this.stats.chargeYield;
+      this.charge += 1 + (this.maxHealth[index] > STANDARD_HP * HP_UNITS ? this.stats.battery : 0) +
+        Math.floor(yieldBonus) + Number(this.roll(yieldBonus % 1));
       this.cleared++;
       if (this.cleared % 10 === 0 && this.unlockedRelics.has('first_resonance')) this.charge++;
       if (type === TILE_TYPE.CAPACITOR) {
@@ -450,12 +483,12 @@ class MineWorld {
         this.remaining.delete(index);
       }
       if (treasure) {
-        this.points += goldValue;
+        this.points += goldValue + Number(this.roll(this.stats.goldYield));
         this.found++;
         this.hitStop = .035;
-        if (this.ranks.golden_jackpot) this.pendingShockwaves.push({ col, row });
+        if (this.stats.jackpot) this.pendingShockwaves.push({ col, row });
       }
-      if (this.ranks.kinetic_siphon && this.randomSeed() < .05 * this.ranks.kinetic_siphon) {
+      if (this.roll(this.stats.siphon)) {
         this.queuePulse({ x: (col + .5) * WORLD.tile, y: (row + .5) * WORLD.tile }, this.randomSeed() * Math.PI * 2, false, source);
       }
     }
@@ -481,7 +514,7 @@ class MineWorld {
       const radius = this.unlockedRelics.has('architects_cipher') ? 3 : 2;
       for (let dy = -radius; dy <= radius; dy++) {
         for (let dx = -radius; dx <= radius; dx++) {
-          this.mine(col + dx, row + dy, 1, Math.max(Math.abs(dx), Math.abs(dy)) < radius ? 10 : 6, mine.depth);
+          this.mine(col + dx, row + dy, 1, (Math.max(Math.abs(dx), Math.abs(dy)) < radius ? 10 : 6) * this.stats.mineDamage, mine.depth);
         }
       }
       this.onEvent('mine-blast', { col, row, radius, depth: mine.depth });
@@ -489,14 +522,16 @@ class MineWorld {
   }
 
   refract(ball, col, row) {
-    if (ball.prismAt > this.time || (ball.mode !== 0 && (ball.mode !== 1 || ball.hasPrismSplit ||
-        !this.unlockedRelics.has('harmonic_core')))) return false;
+    const eligible = ball.mode === 0 || (!ball.hasPrismSplit &&
+      (ball.mode === 1 && this.unlockedRelics.has('harmonic_core') || ball.mode === 2 && this.stats.phasePrism));
+    if (!eligible || ball.prismAt > this.time) return false;
     const speed = Math.hypot(ball.vx, ball.vy);
     const heading = Math.atan2(ball.vy, ball.vx);
     const spread = Math.PI / 6;
     ball.vx = Math.cos(heading + spread) * speed;
     ball.vy = Math.sin(heading + spread) * speed;
     ball.prismAt = this.time + .4;
+    ball.life += this.stats.prismBonus;
     ball.hasPrismSplit = true;
     this.queueAutoBall(ball, () => {
       const center = { x: (col + .5) * WORLD.tile, y: (row + .5) * WORLD.tile };
@@ -514,8 +549,8 @@ class MineWorld {
   }
 
   react(ball, col, row) {
-    if (!this.ranks.singularity_reaction || ball.reactionAt > this.time || !this.novaZones.size) return;
-    const reach = this.unlockedRelics.has('architects_cipher') ? 3 : 2;
+    if (!this.stats.reaction || ball.reactionAt > this.time || !this.novaZones.size) return;
+    const reach = 2 + Number(this.unlockedRelics.has('architects_cipher')) + this.stats.novaRadius;
     for (let dy = -reach; dy <= reach; dy++) {
       const y = row + dy;
       if (y < 0 || y >= WORLD.rows) continue;
@@ -542,46 +577,152 @@ class MineWorld {
     }
     const charged = ball.charged;
     const treasure = this.treasures.has(index);
-    const rank = ball.mode === 1 ? this.ranks.volatile_core : 0;
+    const rank = ball.mode === 1 ? this.stats.volatileRank : 0;
     if (!this.health[index]) {
       if (ball.mode === 2) this.react(ball, col, row);
       return false;
     }
-    const damage = (ball.mode === 1 ? novaDamage(rank, 0, 0) : SHOTS[ball.mode].damage)
-      * (charged ? 2 : 1) + ball.bonusDamage;
+    const stats = this.stats;
+    const base = ball.mode === 1 ? novaDamage(rank, 0, 0) * stats.novaDamage :
+      ball.mode === 2 ? SHOTS[2].damage * stats.phaseDamage :
+      ball.mode === 3 ? stats.tachyonHP * stats.tachyonDamage : SHOTS[0].damage * stats.pulseDamage;
+    const armor = this.maxHealth[index] > STANDARD_HP * HP_UNITS ? stats.armorDamage : 1;
+    const vault = this.specialType[index] === TILE_TYPE.VAULT_WALL ? stats.vaultDamage : 1;
+    const damage = base * stats.damage * armor * vault * (charged ? 2 : 1) + ball.bonusDamage;
     ball.charged = false;
     ball.bonusDamage = 0;
     this.mine(col, row, ball.mode, damage, -1, ball);
     if (ball.mode === 2) this.react(ball, col, row);
-    if (treasure && this.ranks.perpetual_motion) ball.life += 2;
+    if (treasure && stats.perpetual) ball.life += 2;
     if (ball.mode === 2) {
       ball.life = Math.max(0, ball.life - this.stats.phaseDrain);
-      if (this.ranks.quantum_tunneling === 3) {
+      if (stats.phaseSide >= .25) {
         const dx = verticalFace ? 0 : 1;
         const dy = verticalFace ? 1 : 0;
-        this.mine(col - dx, row - dy, 2, SHOTS[2].damage, -1, ball);
-        this.mine(col + dx, row + dy, 2, SHOTS[2].damage, -1, ball);
+        this.mine(col - dx, row - dy, 2, stats.phaseSide, -1, ball);
+        this.mine(col + dx, row + dy, 2, stats.phaseSide, -1, ball);
       }
     }
     if (ball.mode === 1) {
-      const expanded = this.unlockedRelics.has('architects_cipher');
+      const expanded = Number(this.unlockedRelics.has('architects_cipher')) + stats.novaRadius;
       const radius = (rank >= 2 ? 2 : 1) + Number(expanded);
       for (let y = -radius; y <= radius; y++) {
         for (let x = -radius; x <= radius; x++) {
           const damage = expandedNovaDamage(rank, x, y, expanded);
-          if ((x || y) && damage) this.mine(col + x, row + y, 1, damage, -1, ball);
+          if ((x || y) && damage) this.mine(col + x, row + y, 1, damage * stats.novaSplash, -1, ball);
         }
       }
-      if (this.ranks.singularity_reaction) this.novaZones.set(index, { until: this.time + .45, rank, expanded });
+      if (stats.reaction) this.novaZones.set(index, { until: this.time + .45, rank, expanded });
       this.onEvent('nova', { col, row, radius });
     }
+    this.runImpactSkills(ball, col, row);
     return true;
   }
 
-  bounce(ball) {
+  roll(chance) {
+    return chance > 0 && this.randomSeed() < chance;
+  }
+
+  runImpactSkills(ball, col, row) {
+    if (ball.skillAt > this.time) return;
+    const stats = this.stats;
+    let triggered = false;
+    if (ball.mode === 0) {
+      const targets = (this.roll(stats.wake) ? 1 : 0) + (this.roll(stats.lightning) ? 1 : 0);
+      if (targets) {
+        triggered = true;
+        let left = targets;
+        for (const [x, y] of NEIGHBORS) {
+          if (this.mine(col + x, row + y, 0, 2, -1, ball) && --left === 0) break;
+        }
+      }
+    } else if (ball.mode === 1) {
+      if (this.roll(stats.clusters)) {
+        const position = { x: (col + .5) * WORLD.tile, y: (row + .5) * WORLD.tile };
+        const angle = Math.atan2(ball.vy, ball.vx);
+        this.queuePulse(position, angle - .64, true, ball);
+        this.queuePulse(position, angle + .64, true, ball);
+        triggered = true;
+      }
+      if (this.seedBursts.length < 32 && this.roll(stats.seeder)) {
+        this.seedBursts.push({ col, row, at: this.time + .14 });
+        triggered = true;
+      }
+    } else {
+      const horizontal = Math.abs(ball.vx) >= Math.abs(ball.vy);
+      const dx = horizontal ? Math.sign(ball.vx) : 0;
+      const dy = horizontal ? 0 : Math.sign(ball.vy);
+      if (ball.mode === 2 && stats.rail) {
+        for (let offset = 1; offset <= stats.rail; offset++) {
+          this.mine(col + dx * offset, row + dy * offset, 2, 2, -1, ball);
+        }
+        triggered = true;
+      }
+      if (this.roll(stats.rift)) {
+        this.mine(col + dx * 3, row + dy * 3, ball.mode, 4, -1, ball);
+        triggered = true;
+      }
+      if (ball.mode === 3 && this.roll(stats.heat)) {
+        for (const [x, y] of NEIGHBORS.slice(0, 4)) this.mine(col + x, row + y, 3, 1, -1, ball);
+        triggered = true;
+      }
+    }
+    if (triggered) ball.skillAt = this.time + .24;
+  }
+
+  runAutoSkills(dt) {
+    if (!this.launchOrigin || this.cleared === CELL_COUNT) return;
+    const stats = this.stats;
+    const rates = [stats.drones, stats.meteors, stats.fleet];
+    const origin = this.launchOrigin;
+    for (let i = 0; i < AUTO_MODES.length; i++) {
+      if (!rates[i]) continue;
+      this.autoTime[i] += rates[i] * dt;
+      if (this.autoTime[i] < 1) continue;
+      this.autoTime[i] -= 1;
+      const mode = AUTO_MODES[i];
+      this.queueAutoBall(null, () => this.makeBall(mode, origin, origin.angle + (i - 1) * .35));
+    }
+    for (let i = this.seedBursts.length - 1, budget = 4; i >= 0 && budget > 0; i--) {
+      const seed = this.seedBursts[i];
+      if (seed.at > this.time) continue;
+      this.seedBursts.splice(i, 1);
+      budget--;
+      for (let y = -2; y <= 2; y++) {
+        for (let x = -2; x <= 2; x++) {
+          const inner = Math.max(Math.abs(x), Math.abs(y)) <= 1;
+          this.mine(seed.col + x, seed.row + y, 1, inner ? 6 : 3);
+        }
+      }
+      this.onEvent('mine-blast', { col: seed.col, row: seed.row, radius: 2, depth: 0 });
+    }
+  }
+
+  pullTowardTile(ball) {
+    const strength = this.stats.pull;
+    if (!strength) return;
+    const col = Math.floor(ball.x / WORLD.tile);
+    const row = Math.floor(ball.y / WORLD.tile);
+    for (let distance = 2; distance <= 4; distance++) {
+      for (const [x, y] of NEIGHBORS) {
+        if (!this.grid[row + y * distance]?.[col + x * distance] || ball.vx * x + ball.vy * y <= 0) continue;
+        const speed = Math.hypot(ball.vx, ball.vy);
+        const length = Math.hypot(x, y);
+        const vx = ball.vx * (1 - strength) + x * speed / length * strength;
+        const vy = ball.vy * (1 - strength) + y * speed / length * strength;
+        const ratio = speed / Math.hypot(vx, vy);
+        ball.vx = vx * ratio;
+        ball.vy = vy * ratio;
+        return;
+      }
+    }
+  }
+
+  bounce(ball, wall = false) {
     ball.bounceCount++;
     const interval = this.stats.ricochetInterval;
-    if (interval && ball.bounceCount % interval === 0 && !ball.charged) {
+    if (!ball.charged && ((interval && ball.bounceCount % interval === 0) ||
+        (wall && this.roll(this.stats.wallCharge)))) {
       ball.charged = true;
       this.onEvent('ricochet', { col: Math.floor(ball.x / WORLD.tile), row: Math.floor(ball.y / WORLD.tile) });
     }
@@ -658,6 +799,7 @@ class MineWorld {
       if (verticalFace) ball.vx *= -1;
       if (horizontalFace) ball.vy *= -1;
       this.bounce(ball);
+      if (this.stats.pull) this.pullTowardTile(ball);
       return;
     }
 
@@ -666,7 +808,7 @@ class MineWorld {
     if (wallX) ball.vx *= -1;
     if (wallY) ball.vy *= -1;
     if (wallX || wallY) {
-      this.bounce(ball);
+      this.bounce(ball, true);
       if (this.remaining.size) this.steer(ball, wallX, wallY);
     }
   }
@@ -678,6 +820,7 @@ class MineWorld {
       this.hitStop = Math.max(0, this.hitStop - dt);
       return;
     }
+    this.runAutoSkills(dt);
     for (const [index, zone] of this.novaZones) {
       if (zone.until <= this.time) this.novaZones.delete(index);
     }
@@ -706,7 +849,7 @@ class MineWorld {
       if (ball.life > 0) this.balls[survivors++] = ball;
       else {
         this.spawnOccupancy--;
-        if (!ball.mini && this.ranks.perpetual_motion) {
+        if (!ball.mini && this.stats.perpetual) {
           const heading = Math.atan2(ball.vy, ball.vx);
           this.queuePulse(ball, heading - .38, true);
           this.queuePulse(ball, heading + .38, true);

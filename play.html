@@ -63,7 +63,7 @@
         </div>
       </div>
       <button class="skill-trigger" id="open-skills" aria-haspopup="dialog">
-        Skill Tree <kbd>Tab</kbd> <output class="gold point-badge" id="points">0</output>
+        Skill Web <kbd>Tab</kbd> <output class="gold point-badge" id="points">0</output>
       </button>
     </section>
     <p class="help">Click to fire · Drag to aim · Hold to auto-fire · Shift-drag to pan · Pinch or scroll to zoom </p>
@@ -77,22 +77,40 @@
   <dialog id="skill-dialog" aria-labelledby="skill-title">
     <div class="skill-shell">
       <header class="skill-heading">
-        <div><h2 id="skill-title">Skill Tree</h2><span class="gold"><output id="skill-points">0</output> upgrade points</span></div>
-        <div class="skill-actions">
-          <button id="respec">Reset Void (Free)</button>
-          <button id="close-skills" autofocus>Close <kbd>Esc</kbd></button>
-        </div>
+        <div class="skill-balance"><span class="gold"><output id="skill-points">0</output> upgrade points</span><button id="respec" type="button">Reset Void (Free)</button></div>
+        <h2 id="skill-title">Mine the Void <span>8 constellations · 160 skills</span></h2>
+        <button id="skill-close" type="button">Close <kbd>Esc</kbd></button>
       </header>
-      <div id="skill-scroll" class="skill-scroll"><div id="skill-branches" class="skill-branches"></div></div>
-      <section class="skill-inspector" aria-label="Selected skill">
-        <div>
+      <nav id="skill-jumps" aria-label="Constellations"></nav>
+      <div class="skill-workspace">
+        <section class="skill-map" aria-label="Radial skill map">
+          <canvas id="skill-canvas" tabindex="0" aria-label="Skill web. Use the arrow keys to select a skill and Enter to allocate a rank."></canvas>
+          <div class="skill-search-tools">
+            <input id="skill-search" type="search" placeholder="Search skills" aria-label="Search skills">
+            <output id="skill-results" aria-live="polite"></output>
+          </div>
+          <div class="skill-zoom">
+            <button id="skill-zoom-in" type="button" aria-label="Zoom in">+</button>
+            <button id="skill-overview" type="button" aria-label="Center map">◎</button>
+            <button id="skill-zoom-out" type="button" aria-label="Zoom out">−</button>
+            <output id="skill-zoom-value"></output>
+          </div>
+          <label class="skill-filter"><input id="skill-affordable" type="checkbox"> Affordable only</label>
+        </section>
+        <section class="skill-inspector" aria-label="Selected skill">
+          <p id="skill-badge"></p>
           <h3 id="skill-inspector-name"></h3>
+          <p id="skill-rank"></p>
           <p id="skill-description"></p>
-          <p id="skill-stats"></p>
-          <p id="skill-requirements" role="status"></p>
-        </div>
-        <button id="skill-allocate">Allocate rank</button>
-      </section>
+          <dl><dt>Current</dt><dd id="skill-current"></dd><dt>Next rank</dt><dd id="skill-next"></dd></dl>
+          <p id="skill-requirements"></p>
+          <div id="skill-prerequisites"></div>
+          <div class="skill-purchases">
+            <button id="skill-allocate" type="button">Allocate rank</button>
+            <button id="skill-allocate-max" type="button" title="Shift-click a skill to buy all affordable ranks">Buy max</button>
+          </div>
+        </section>
+      </div>
     </div>
   </dialog>
   <dialog id="codex-dialog" aria-labelledby="codex-title">
