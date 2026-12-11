@@ -44,15 +44,17 @@
     <div class="arena">
       <canvas id="field" width="900" height="540" tabindex="0" aria-label="Mining field. Click or tap to fire, drag to aim, or hold to auto-fire. Use Space to fire from the keyboard."></canvas>
       <span id="notice" role="status"></span>
-      <div class="zoom-controls" aria-label="Camera zoom">
-        <button id="zoom-out" aria-label="Zoom out">−</button>
-        <button id="zoom-fit" aria-label="Show whole map">Map</button>
-        <button id="zoom-in" aria-label="Zoom in">+</button>
-      </div>
     </div>
     <section class="hud bottom-bar">
       <div class="controls-group" aria-label="Shot types">
-        <h2>Shots</h2>
+        <div class="shot-toolbar">
+          <h2>Shots</h2>
+          <div class="zoom-controls" aria-label="Camera zoom">
+            <button id="zoom-out" aria-label="Zoom out">−</button>
+            <button id="zoom-fit" aria-label="Show whole map">Map</button>
+            <button id="zoom-in" aria-label="Zoom in">+</button>
+          </div>
+        </div>
         <div class="cards shots">
           <button data-mode="0" aria-pressed="true"><kbd>1</kbd> Pulse <small>Free</small></button>
           <button data-mode="1" aria-pressed="false" disabled><kbd>2</kbd> Nova <small>12 charge</small></button>
