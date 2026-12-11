@@ -1,10 +1,12 @@
 # Mine the Void
 
+![A luminous cyan ball ricochets through charcoal voxels and exposes neon crystals.](assets/void-key-art.webp)
+
 An endless arcade game about firing neon balls into solid black fields. Peel away pixel layers, reveal a charcoal-gray pattern, and find hidden treasure. The continuous world is 600 × 360 tiles, with 216,000 pixels to clear.
 
 ## Play locally
 
-Open [index.html](index.html) in a modern desktop or mobile browser. All scripts and fonts are bundled locally. The game uses Canvas 2D and procedural Web Audio with no server, installation, or network connection required.
+Open [index.html](index.html) in a modern desktop or mobile browser. Scripts, fonts, and artwork are bundled locally. The game uses Canvas 2D and procedural Web Audio with no server, installation, or network connection required.
 
 ## Controls
 

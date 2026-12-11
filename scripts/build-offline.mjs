@@ -7,6 +7,8 @@ const output = resolve(process.argv[2] || 'scratch/Mine the Void.html');
 let page = await read('index.html', 'utf8');
 let css = await read('style.css', 'utf8');
 const licenses = [];
+const artwork = await read('assets/void-key-art.webp');
+css = css.replace('assets/void-key-art.webp', 'data:image/webp;base64,' + artwork.toString('base64'));
 for (const font of ['inter', 'space-grotesk']) {
   const binary = await read(`fonts/${font}.woff2`);
   css = css.replace(`fonts/${font}.woff2`, 'data:font/woff2;base64,' + binary.toString('base64'));

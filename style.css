@@ -30,9 +30,25 @@ body { margin: 0; }
 .site-header, .actions, .top-bar, .progress-group > div, .bottom-bar, h2, .cards {
   display: flex; align-items: center; gap: 12px;
 }
-.site-header { justify-content: space-between; min-height: 64px; }
+.site-header {
+  position: relative;
+  isolation: isolate;
+  justify-content: space-between;
+  min-height: 112px;
+  overflow: hidden;
+}
+.header-art {
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 0 18%;
+  background: linear-gradient(90deg, #000 0%, #0000 38%, #0000 76%, #000 100%),
+    linear-gradient(0deg, #000 0%, #0000 26%, #0000 74%, #000 100%),
+    url("assets/void-key-art.webp") 59% 52% / auto 250% no-repeat;
+  pointer-events: none;
+}
+.site-header .actions button { background: #080b10ed; }
 h1, h2, strong { font-family: "Space Grotesk", Inter, system-ui, sans-serif; }
-h1 { color: var(--color-primary); font-size: clamp(1.18rem, 3.6vw, 1.9rem); margin: 0; text-transform: uppercase; letter-spacing: .13em; }
+h1 { color: var(--color-primary); font-size: clamp(1.18rem, 3.6vw, 2.35rem); margin: 0; text-transform: uppercase; letter-spacing: .13em; text-shadow: 0 0 20px #38f6ff50; }
 h2 { justify-content: space-between; margin: 0 0 7px; font-size: .75rem; text-transform: uppercase; letter-spacing: .1em; }
 h2 span { letter-spacing: normal; text-transform: none; }
 .hud { background: rgba(10, 13, 20, .78); border: 1px solid var(--border); backdrop-filter: blur(10px); }
@@ -72,7 +88,13 @@ kbd { font-size: .75em; color: var(--accent, var(--color-primary)); margin-right
 .gold-particle { position: fixed; z-index: 4; width: 5px; height: 5px; background: var(--color-secondary); box-shadow: 0 0 8px var(--color-secondary); pointer-events: none; }
 @media (max-width: 660px) {
   .site-header, main { width: calc(100% - 16px); }
-  .site-header { min-height: 52px; }
+  .site-header { min-height: 76px; }
+  .header-art {
+    inset-inline-start: 8%;
+    background-position: center, center, 55% center;
+    background-size: auto, auto, auto 185%;
+    opacity: .62;
+  }
   .actions { gap: 4px; }
   .actions button { font-size: .73rem; }
   .top-bar { padding: 7px 8px; }
@@ -81,8 +103,7 @@ kbd { font-size: .75em; color: var(--accent, var(--color-primary)); margin-right
   .cards small { font-size: .65rem; }
 }
 @media (min-width: 850px) {
-  main { width: min(1120px, calc(100% - 32px), max(760px, calc((100svh - 195px) * 5 / 3))); }
-  .site-header { width: min(1120px, calc(100% - 32px), max(760px, calc((100svh - 195px) * 5 / 3))); }
+  .site-header, main { width: min(1120px, calc(100% - 32px), max(760px, calc((100svh - 240px) * 5 / 3))); }
 }
 
 .skill-trigger { align-self: end; min-height: 49px; padding-inline: 16px; border-color: var(--color-primary); color: var(--color-primary); box-shadow: 0 0 14px #38f6ff28; font-weight: 700; }
@@ -160,8 +181,10 @@ kbd { font-size: .75em; color: var(--accent, var(--color-primary)); margin-right
 .relic-icon { font: 700 1.65rem/1 "Space Grotesk", Inter, sans-serif; color: #768293; text-align: center; }
 .unlocked .relic-icon { color: var(--color-secondary); text-shadow: 0 0 10px #ffd1667a; }
 @media (max-width: 470px) {
-  .top-bar { flex-wrap: wrap; }
+  .top-bar { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto; gap: 6px 8px; }
+  .top-bar .progress-group { grid-column: 1 / -1; grid-row: 2; }
   .codex-trigger { margin-inline-start: auto; min-height: 30px; }
+  .codex-trigger kbd { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   #codex-count.found-relic { animation: none; }
