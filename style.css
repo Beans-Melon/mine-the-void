@@ -199,3 +199,5 @@ kbd { font-size: .75em; color: var(--accent, var(--color-primary)); margin-right
   .site-header .actions button, .home-link { font-size: .75rem; }
   .site-header h1 { font-size: 1rem; }
 }
+
+.creator-credit { margin: .24rem 0 0; color: #c4d5e3; font-size: .85rem; font-weight: 600; letter-spacing: .04em; }

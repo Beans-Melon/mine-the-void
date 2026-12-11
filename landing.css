@@ -32,3 +32,6 @@
   .hero-content { padding: 24px 0 30px; }
   .world-details, .landing-controls dl { grid-template-columns: 1fr; }
 }
+
+.hero .creator-credit { margin: 1rem 0 0; color: #c4d5e3; font-size: clamp(.9rem, 2vw, 1.12rem); }
+.hero .creator-credit + p { margin-top: 1.45rem; }
