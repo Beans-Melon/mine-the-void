@@ -49,6 +49,7 @@ let dirtyHud = true;
 let lastHudCharge = 0;
 let noticeUntil = 0;
 let aspectScale = 1;
+let canvasCssScale = 1;
 
 function showNotice(message, duration = 1.4, relic = false) {
   ui.notice.classList.toggle('relic-toast', relic);
@@ -370,7 +371,8 @@ function aim(point) {
 
 function resizeCanvas() {
   const bounds = canvas.getBoundingClientRect();
-  aspectScale = Math.min(Math.min(devicePixelRatio || 1, 2) * bounds.width / width, 1);
+  canvasCssScale = bounds.width / width || 1;
+  aspectScale = Math.min(Math.min(devicePixelRatio || 1, 2) * canvasCssScale, 1);
   canvas.width = Math.max(1, Math.round(width * aspectScale));
   canvas.height = Math.max(1, Math.round(height * aspectScale));
 }
@@ -391,14 +393,14 @@ function makeOrb(color) {
 
 const orbs = SHOTS.map(shot => makeOrb(shot.color));
 
-function drawBall(ball, pulseOpacity, crowded) {
+function drawBall(ball, pulseOpacity, crowded, screenUnit) {
   const ctx = context;
   const color = SHOTS[ball.mode].color;
   const opacity = clamp(ball.life / 2, 0, 1) * (ball.mode === 0 ? pulseOpacity : 1);
   if (!crowded) {
     ctx.globalAlpha = opacity * .47;
     ctx.strokeStyle = color;
-    ctx.lineWidth = (ball.mode === 2 ? 2.8 : 1.7) / Math.min(1, camera.zoom);
+    ctx.lineWidth = (ball.mode === 2 ? 1.35 : .9) * screenUnit;
     ctx.beginPath();
     for (let i = 0; i < ball.trailCount; i++) {
       const index = ((ball.trailHead + 8 - ball.trailCount + i) % 8) * 2;
@@ -408,8 +410,7 @@ function drawBall(ball, pulseOpacity, crowded) {
     ctx.stroke();
   }
   ctx.globalAlpha = opacity;
-  const radius = (ball.mode === 1 ? 15 + 2 * Math.sin(world.time * 16) : 12) *
-    (ball.mini ? .6 : 1) / Math.min(1, camera.zoom);
+  const radius = (ball.mode === 1 ? 6.5 : 5) * (ball.mini ? .6 : 1) * screenUnit;
   if (ball.charged) {
     const halo = radius * 1.35;
     ctx.drawImage(orbs[0], ball.x - halo, ball.y - halo, halo * 2, halo * 2);
@@ -417,11 +418,11 @@ function drawBall(ball, pulseOpacity, crowded) {
   ctx.drawImage(orbs[ball.mode], ball.x - radius, ball.y - radius, radius * 2, radius * 2);
 }
 
-function drawCrowdedTrails(balls, pulseOpacity) {
+function drawCrowdedTrails(balls, pulseOpacity, screenUnit) {
   const ctx = context;
   for (let mode = 0; mode < SHOTS.length; mode++) {
     ctx.strokeStyle = SHOTS[mode].color;
-    ctx.lineWidth = (mode === 2 ? 2.8 : 1.7) / Math.min(1, camera.zoom);
+    ctx.lineWidth = (mode === 2 ? 1.35 : .9) * screenUnit;
     for (let band = 0; band < 4; band++) {
       ctx.globalAlpha = .47 * ((band + 1) / 4) * (mode === 0 ? pulseOpacity : 1);
       ctx.beginPath();
@@ -592,8 +593,9 @@ function draw() {
   const visibleBalls = world.balls.filter(ball => isVisible(ball.x, ball.y, 160 / camera.zoom));
   const crowded = visibleBalls.length > 240;
   const pulseOpacity = pulseCount > 50 ? .65 : 1;
-  if (crowded) drawCrowdedTrails(visibleBalls, pulseOpacity);
-  for (const ball of visibleBalls) drawBall(ball, pulseOpacity, crowded);
+  const screenUnit = 1 / (camera.zoom * canvasCssScale);
+  if (crowded) drawCrowdedTrails(visibleBalls, pulseOpacity, screenUnit);
+  for (const ball of visibleBalls) drawBall(ball, pulseOpacity, crowded, screenUnit);
 
   ctx.globalAlpha = 1;
   const marker = 7 / camera.zoom;
@@ -623,7 +625,7 @@ function draw() {
     ctx.fillRect(origin.x + Math.cos(angle) * i * 8 / camera.zoom, origin.y + Math.sin(angle) * i * 8 / camera.zoom, 2 / camera.zoom, 2 / camera.zoom);
   }
   ctx.globalAlpha = 1;
-  const radius = 15 / camera.zoom;
+  const radius = 6 * screenUnit;
   ctx.drawImage(orbs[mode], origin.x - radius, origin.y - radius, radius * 2, radius * 2);
 }
 
