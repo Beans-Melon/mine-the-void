@@ -4,92 +4,38 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#000000">
+  <meta name="description" content="Launch neon shots into a continuous, 216,000-tile world. Uncover relics, unlock skills, and mine the dark.">
   <title>Mine the Void</title>
   <link rel="stylesheet" href="style.css">
-  <script src="skillTree.js" defer></script>
-  <script src="buried.js" defer></script>
-  <script src="engine.js" defer></script>
-  <script src="audio.js" defer></script>
-  <script src="skillMenu.js" defer></script>
-  <script src="codexMenu.js" defer></script>
-  <script src="game.js" defer></script>
+  <link rel="stylesheet" href="landing.css">
 </head>
-<body>
-  <header class="site-header">
-    <div class="header-art" aria-hidden="true"></div>
-    <h1>Mine the Void</h1>
-    <div class="actions">
-      <button id="mute" aria-pressed="false">Sound on</button>
-      <button id="reset">Restart</button>
-    </div>
+<body class="landing">
+  <header class="landing-header">
+    <a class="wordmark" href="index.html">Mine the Void</a>
+    <nav aria-label="Site"><a href="#controls">Controls</a><a class="nav-play" href="play.html">Play</a></nav>
   </header>
-  <main>
-    <section class="hud top-bar" aria-label="World status">
-      <div><span class="label">World</span><strong>600 × 360</strong></div>
-      <div class="progress-group">
-        <div><label for="cleared">Cleared <span id="percent">0%</span></label><span id="pixel-count">0 / 216,000</span></div>
-        <progress id="cleared" value="0" max="216000"></progress>
+  <main class="landing-main">
+    <section class="hero">
+      <div class="hero-content">
+        <h1>Mine<br>the Void</h1>
+        <p>Send neon shots into the dark. Peel away layers, find buried relics, and see what the world was hiding.</p>
+        <a class="play-cta" href="play.html">Play Mine the Void</a>
       </div>
-      <div><span class="label">Treasure</span><strong class="gold"><span id="treasure-count">0/333</span></strong></div>
-      <div><span class="label">Charge</span><strong id="charge">0</strong></div>
-      <button class="codex-trigger" id="open-codex" aria-haspopup="dialog">
-        Codex <kbd>C</kbd> <output id="codex-count">0/5</output>
-      </button>
     </section>
-    <div class="arena">
-      <canvas id="field" width="900" height="540" tabindex="0" aria-label="Mining field. Click or tap to fire, drag to aim, or hold to auto-fire. Use Space to fire from the keyboard."></canvas>
-      <span id="notice" role="status"></span>
-      <div class="zoom-controls" aria-label="Camera zoom">
-        <button id="zoom-out" aria-label="Zoom out">−</button>
-        <button id="zoom-fit" aria-label="Show whole map">Map</button>
-        <button id="zoom-in" aria-label="Zoom in">+</button>
-      </div>
-    </div>
-    <section class="hud bottom-bar">
-      <div class="controls-group" aria-label="Shot types">
-        <h2>Shots</h2>
-        <div class="cards shots">
-          <button data-mode="0" aria-pressed="true"><kbd>1</kbd> Pulse <small>Free</small></button>
-          <button data-mode="1" aria-pressed="false" disabled><kbd>2</kbd> Nova <small>12 charge</small></button>
-          <button data-mode="2" aria-pressed="false" disabled><kbd>3</kbd> Phase <small>22 charge</small></button>
-          <button data-mode="3" aria-pressed="false"><kbd>4</kbd> Tachyon <small>Free</small></button>
-        </div>
-      </div>
-      <button class="skill-trigger" id="open-skills" aria-haspopup="dialog">
-        Skill Tree <kbd>Tab</kbd> <output class="gold point-badge" id="points">0</output>
-      </button>
+    <section class="world-details" aria-label="What to discover">
+      <article><h2>216,000 tiles</h2><p>Explore one continuous world, from the starting point to armored vaults at the edges.</p></article>
+      <article><h2>16 skills</h2><p>Spend treasure points on faster firing, stronger blasts, and new ways to find buried gold.</p></article>
+      <article><h2>5 relics</h2><p>Clear four quadrants to uncover each relic and unlock its passive ability in the Void Codex.</p></article>
     </section>
-    <p class="help">Click to fire · Drag to aim · Hold to auto-fire · Shift-drag to pan · Pinch or scroll to zoom <span id="save-status"></span></p>
+    <section class="landing-controls" id="controls">
+      <h2>Controls</h2>
+      <dl>
+        <div><dt>Aim and fire</dt><dd>Click or tap to shoot. Drag to aim, or hold to keep firing.</dd></div>
+        <div><dt>Switch shots</dt><dd>Use the shot buttons or keys 1–4. Tachyon is free and travels 3.2× faster than Pulse.</dd></div>
+        <div><dt>Explore</dt><dd>Pinch or scroll to zoom. Choose Map to see the whole world.</dd></div>
+        <div><dt>Keep your progress</dt><dd>Your game saves in this browser. Use Export save and Import save to move it between builds or devices.</dd></div>
+      </dl>
+    </section>
   </main>
-  <dialog id="skill-dialog" aria-labelledby="skill-title">
-    <div class="skill-shell">
-      <header class="skill-heading">
-        <div><h2 id="skill-title">Skill Tree</h2><span class="gold"><output id="skill-points">0</output> upgrade points</span></div>
-        <div class="skill-actions">
-          <button id="respec">Reset Void (Free)</button>
-          <button id="close-skills" autofocus>Close <kbd>Esc</kbd></button>
-        </div>
-      </header>
-      <div id="skill-scroll" class="skill-scroll"><div id="skill-branches" class="skill-branches"></div></div>
-      <section class="skill-inspector" aria-label="Selected skill">
-        <div>
-          <h3 id="skill-inspector-name"></h3>
-          <p id="skill-description"></p>
-          <p id="skill-stats"></p>
-          <p id="skill-requirements" role="status"></p>
-        </div>
-        <button id="skill-allocate">Allocate rank</button>
-      </section>
-    </div>
-  </dialog>
-  <dialog id="codex-dialog" aria-labelledby="codex-title">
-    <div class="codex-shell">
-      <header class="skill-heading">
-        <h2 id="codex-title">Void Codex</h2>
-        <button id="close-codex" autofocus>Close <kbd>Esc</kbd></button>
-      </header>
-      <div id="codex-list" class="codex-list"></div>
-    </div>
-  </dialog>
 </body>
 </html>

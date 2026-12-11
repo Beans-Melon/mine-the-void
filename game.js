@@ -94,48 +94,91 @@ function scheduleSave() {
   if (!saveTimer) saveTimer = setTimeout(saveWorld, 1200);
 }
 
+function currentSaveText() {
+  return encodeMineSave(world.snapshot(), [camera.focusX, camera.focusY, camera.zoom]);
+}
+
 function saveWorld() {
   clearTimeout(saveTimer);
   saveTimer = 0;
-  if (!saveDirty) return;
+  if (!saveDirty) return true;
   try {
-    const { damage, ...state } = world.snapshot();
-    let bytes = '';
-    for (let offset = 0; offset < damage.length; offset += 8192) {
-      bytes += String.fromCharCode(...damage.subarray(offset, offset + 8192));
-    }
-    localStorage.setItem(SAVE_KEY, JSON.stringify({
-      ...state, damage: btoa(bytes), view: [camera.focusX, camera.focusY, camera.zoom],
-    }));
+    localStorage.setItem(SAVE_KEY, currentSaveText());
     saveDirty = false;
     ui['save-status'].textContent = 'Saved on this device';
+    return true;
   } catch {
     ui['save-status'].textContent = 'Local save unavailable';
+    return false;
   }
+}
+
+function applySavedState(state) {
+  if (!state || !world.restore(state)) return false;
+  hasProgress = state.damage.length > 0 || world.unlockedRelics.size > 0 ||
+    Object.values(world.ranks).some(Boolean);
+  if (Array.isArray(state.view) && state.view.length === 3 && state.view.every(Number.isFinite)) {
+    camera.focusX = clamp(state.view[0], 0, worldWidth);
+    camera.focusY = clamp(state.view[1], 0, worldHeight);
+    camera.zoom = clamp(state.view[2], minZoom, maxZoom);
+    camera.offset = camera.zoom - automaticZoom();
+    origin.x = camera.focusX;
+    origin.y = camera.focusY;
+    placeCamera();
+  }
+  return true;
 }
 
 function restoreWorld() {
   try {
     const raw = localStorage.getItem(SAVE_KEY);
     if (!raw) return;
-    const state = JSON.parse(raw);
-    if (typeof state.damage !== 'string' || state.damage.length > Math.ceil(CELL_COUNT * 4 / 3) * 4) return;
-    const legacy = state.version < SAVE_VERSION;
-    state.damage = Uint8Array.from(atob(state.damage), character => character.charCodeAt(0));
-    if (!world.restore(state)) return;
-    hasProgress = state.damage.length > 0 || Object.values(world.ranks).some(Boolean);
-    if (Array.isArray(state.view) && state.view.length === 3 && state.view.every(Number.isFinite)) {
-      camera.focusX = clamp(state.view[0], 0, worldWidth);
-      camera.focusY = clamp(state.view[1], 0, worldHeight);
-      camera.zoom = clamp(state.view[2], minZoom, maxZoom);
-      camera.offset = camera.zoom - automaticZoom();
-      origin.x = camera.focusX;
-      origin.y = camera.focusY;
-    }
+    const state = decodeMineSave(raw);
+    if (!applySavedState(state)) return;
     ui['save-status'].textContent = 'Saved world loaded';
-    if (legacy) scheduleSave();
+    if (state.version < SAVE_VERSION) scheduleSave();
   } catch {
     ui['save-status'].textContent = 'Local save unavailable';
+  }
+}
+
+function exportSave() {
+  const url = URL.createObjectURL(new Blob([currentSaveText()], { type: 'application/json' }));
+  const download = document.createElement('a');
+  download.href = url;
+  download.download = 'mine-the-void-save.json';
+  document.body.append(download);
+  download.click();
+  download.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  ui['save-status'].textContent = 'Save exported';
+}
+
+async function importSave(file) {
+  if (!file) return;
+  if (file.size > MAX_SAVE_FILE) {
+    ui['save-status'].textContent = 'Save file is too large';
+    return;
+  }
+  try {
+    const state = decodeMineSave(await file.text());
+    if (!state) {
+      ui['save-status'].textContent = 'This save file is invalid';
+      return;
+    }
+    if ((hasProgress || world.charge > 0) && !window.confirm('Replace the world saved on this device?')) return;
+    if (!applySavedState(state)) {
+      ui['save-status'].textContent = 'This save is invalid or uses an unsupported version';
+      return;
+    }
+    cancelInput();
+    sparks.length = rings.length = chargeLabels.length = 0;
+    setMode(0);
+    saveDirty = true;
+    const saved = saveWorld();
+    ui['save-status'].textContent = saved ? 'Save imported' : 'Save imported for this session only';
+  } catch {
+    ui['save-status'].textContent = 'Could not read this save file';
   }
 }
 
@@ -744,6 +787,16 @@ for (const [id, direction] of [['zoom-in', 1], ['zoom-out', -1]]) {
 
 document.querySelector('#zoom-fit').addEventListener('click', () => {
   setZoom(minZoom, start);
+});
+const importButton = document.querySelector('#import-save');
+const saveFile = document.querySelector('#save-file');
+document.querySelector('#export-save').addEventListener('click', exportSave);
+importButton.addEventListener('click', () => saveFile.click());
+saveFile.addEventListener('change', async () => {
+  const file = saveFile.files[0];
+  saveFile.value = '';
+  importButton.disabled = true;
+  try { await importSave(file); } finally { importButton.disabled = false; }
 });
 window.addEventListener('pagehide', saveWorld);
 document.addEventListener('visibilitychange', () => {

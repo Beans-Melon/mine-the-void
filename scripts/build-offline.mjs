@@ -4,7 +4,8 @@ import { dirname, resolve } from 'node:path';
 const root = new URL('../', import.meta.url);
 const read = (file, encoding) => readFile(new URL(file, root), encoding);
 const output = resolve(process.argv[2] || 'scratch/Mine the Void.html');
-let page = await read('index.html', 'utf8');
+let page = await read('play.html', 'utf8');
+page = page.replace('      <a class="home-link" href="index.html">Home</a>\n', '');
 let css = await read('style.css', 'utf8');
 const licenses = [];
 const artwork = await read('assets/void-key-art.webp');
@@ -16,7 +17,7 @@ for (const font of ['inter', 'space-grotesk']) {
 }
 page = page.replace('<link rel="stylesheet" href="style.css">', () => '<style>\n' + css + '</style>');
 const scripts = [];
-for (const file of ['skillTree.js', 'buried.js', 'engine.js', 'audio.js', 'skillMenu.js', 'codexMenu.js', 'game.js']) {
+for (const file of ['skillTree.js', 'buried.js', 'engine.js', 'audio.js', 'skillMenu.js', 'codexMenu.js', 'saveTransfer.js', 'game.js']) {
   page = page.replace(`<script src="${file}" defer></script>`, '');
   scripts.push(await read(file, 'utf8'));
 }

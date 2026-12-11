@@ -6,7 +6,11 @@ An endless arcade game about firing neon balls into solid black fields. Peel awa
 
 ## Play locally
 
-Open [index.html](index.html) in a modern desktop or mobile browser. Scripts, fonts, and artwork are bundled locally. The game uses Canvas 2D and procedural Web Audio with no server, installation, or network connection required.
+Open [index.html](index.html) for the website or [play.html](play.html) to launch the game directly. Scripts, fonts, and artwork are bundled locally. The game uses Canvas 2D and procedural Web Audio with no server, installation, or network connection required.
+
+## Move a save
+
+Open the version with your progress and choose **Export save**. In the destination build, select **Import save** and choose the JSON file. Older versions without an export button need the updated standalone HTML at the original local path, where the browser allows local-file storage.
 
 ## Controls
 
@@ -58,6 +62,7 @@ Relic discoveries persist across restarts. Older saves preserve cleared tiles, t
 Use Node.js 18 or later for the optional standalone build and engine checks.
 
 ```sh
+node scripts/build-site.mjs dist
 node scripts/build-offline.mjs "scratch/Mine the Void.html"
 node --check skillTree.js
 node --check skillMenu.js
@@ -66,7 +71,8 @@ node --check codexMenu.js
 node --check engine.js
 node --check audio.js
 node --check game.js
-node --test tests/engine.test.cjs
+node --check saveTransfer.js
+node --test tests/*.test.cjs
 ```
 
 The build produces one HTML file containing the game and both fonts. Offline file-based saves depend on whether the browser lets local files use local storage. Font licenses are included in [fonts/](fonts/).
