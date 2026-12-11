@@ -1,43 +1,93 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Mine the Void</title>
-<link rel="stylesheet" href="style.css">
-<script src="game.js" defer></script>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#000000">
+  <title>Mine the Void</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="skillTree.js" defer></script>
+  <script src="buried.js" defer></script>
+  <script src="engine.js" defer></script>
+  <script src="audio.js" defer></script>
+  <script src="skillMenu.js" defer></script>
+  <script src="codexMenu.js" defer></script>
+  <script src="game.js" defer></script>
 </head>
 <body>
-<header><div class="brand"><span>◈</span> MINE THE VOID</div><button id="reset">Restart</button></header>
-<main>
-  <section class="intro">
-    <div><h1>Mine the world.</h1><p>Clear every black pixel to open the next field.</p></div>
-    <dl><div><dt>Pixels</dt><dd id="pixels">0</dd></div><div><dt>Charge</dt><dd id="charge">0</dd></div><div><dt>Revealed</dt><dd id="cleared">0%</dd></div></dl>
-  </section>
-  <div class="arena">
-    <canvas id="field" width="900" height="540" tabindex="0" aria-label="Mining field. Pick a launch point, drag to aim, and release to fire. Use WASD to move, left and right arrows to aim, and Space to fire."></canvas>
-    <div class="hud"><span id="status" role="status">Field 1</span><span id="shot">● Ready</span></div>
-    <div class="zoom-controls" aria-label="Camera zoom">
-      <button id="zoom-out" aria-label="Zoom out">−</button>
-      <button id="zoom-in" aria-label="Zoom in">+</button>
+  <header class="site-header">
+    <h1>Mine the Void</h1>
+    <div class="actions">
+      <button id="mute" aria-pressed="false">Sound on</button>
+      <button id="reset">Restart</button>
     </div>
-  </div>
-  <footer>
-    <div class="modes" aria-label="Shot type">
-      <button data-mode="0" aria-pressed="true"><i></i> Pulse <small>Free</small></button>
-      <button data-mode="1" aria-pressed="false"><i></i> Nova <small>12 charge</small></button>
-      <button data-mode="2" aria-pressed="false"><i></i> Phase <small>22 charge</small></button>
+  </header>
+  <main>
+    <section class="hud top-bar" aria-label="World status">
+      <div><span class="label">World</span><strong>600 × 360</strong></div>
+      <div class="progress-group">
+        <div><label for="cleared">Cleared <span id="percent">0%</span></label><span id="pixel-count">0 / 216,000</span></div>
+        <progress id="cleared" value="0" max="216000"></progress>
+      </div>
+      <div><span class="label">Treasure</span><strong class="gold"><span id="treasure-count">0/333</span></strong></div>
+      <div><span class="label">Charge</span><strong id="charge">0</strong></div>
+      <button class="codex-trigger" id="open-codex" aria-haspopup="dialog">
+        Codex <kbd>C</kbd> <output id="codex-count">0/5</output>
+      </button>
+    </section>
+    <div class="arena">
+      <canvas id="field" width="900" height="540" tabindex="0" aria-label="Mining field. Click or tap to fire, drag to aim, or hold to auto-fire. Use Space to fire from the keyboard."></canvas>
+      <span id="notice" role="status"></span>
+      <div class="zoom-controls" aria-label="Camera zoom">
+        <button id="zoom-out" aria-label="Zoom out">−</button>
+        <button id="zoom-fit" aria-label="Show whole map">Map</button>
+        <button id="zoom-in" aria-label="Zoom in">+</button>
+      </div>
     </div>
-    <p>Click or tap to fire · Drag to aim · WASD, ← →, Space</p>
-  </footer>
-  <section class="upgrade-shop" aria-label="Upgrades">
-    <div><h2>Upgrades</h2><p><output id="points">0</output> treasure points</p></div>
-    <div class="modes">
-      <button data-upgrade="speed" disabled>Ball speed <small>Lv 0 · 1 point</small></button>
-      <button data-upgrade="rate" disabled>Fire rate <small>Lv 0 · 1 point</small></button>
-      <button data-upgrade="life" disabled aria-label="Ball life, adds six seconds per level">Ball life <small>Lv 0 · 1 point</small></button>
+    <section class="hud bottom-bar">
+      <div class="controls-group" aria-label="Shot types">
+        <h2>Shots</h2>
+        <div class="cards shots">
+          <button data-mode="0" aria-pressed="true"><kbd>1</kbd> Pulse <small>Free</small></button>
+          <button data-mode="1" aria-pressed="false" disabled><kbd>2</kbd> Nova <small>12 charge</small></button>
+          <button data-mode="2" aria-pressed="false" disabled><kbd>3</kbd> Phase <small>22 charge</small></button>
+        </div>
+      </div>
+      <button class="skill-trigger" id="open-skills" aria-haspopup="dialog">
+        Skill Tree <kbd>Tab</kbd> <output class="gold point-badge" id="points">0</output>
+      </button>
+    </section>
+    <p class="help">Click to fire · Drag to aim · Hold to auto-fire · Shift-drag to pan · Pinch or scroll to zoom <span id="save-status"></span></p>
+  </main>
+  <dialog id="skill-dialog" aria-labelledby="skill-title">
+    <div class="skill-shell">
+      <header class="skill-heading">
+        <div><h2 id="skill-title">Skill Tree</h2><span class="gold"><output id="skill-points">0</output> upgrade points</span></div>
+        <div class="skill-actions">
+          <button id="respec">Reset Void (Free)</button>
+          <button id="close-skills" autofocus>Close <kbd>Esc</kbd></button>
+        </div>
+      </header>
+      <div id="skill-scroll" class="skill-scroll"><div id="skill-branches" class="skill-branches"></div></div>
+      <section class="skill-inspector" aria-label="Selected skill">
+        <div>
+          <h3 id="skill-inspector-name"></h3>
+          <p id="skill-description"></p>
+          <p id="skill-stats"></p>
+          <p id="skill-requirements" role="status"></p>
+        </div>
+        <button id="skill-allocate">Allocate rank</button>
+      </section>
     </div>
-  </section>
-</main>
+  </dialog>
+  <dialog id="codex-dialog" aria-labelledby="codex-title">
+    <div class="codex-shell">
+      <header class="skill-heading">
+        <h2 id="codex-title">Void Codex</h2>
+        <button id="close-codex" autofocus>Close <kbd>Esc</kbd></button>
+      </header>
+      <div id="codex-list" class="codex-list"></div>
+    </div>
+  </dialog>
 </body>
 </html>

@@ -1,387 +1,780 @@
 'use strict';
 
 const canvas = document.querySelector('#field');
-const ctx = canvas.getContext('2d', { alpha: false });
-const chargeLabel = document.querySelector('#charge');
-const clearedLabel = document.querySelector('#cleared');
-const statusLabel = document.querySelector('#status');
-const shotLabel = document.querySelector('#shot');
-const pixelsLabel = document.querySelector('#pixels');
-const pointsLabel = document.querySelector('#points');
-const upgradeButtons = [...document.querySelectorAll('[data-upgrade]')];
-const buttons = [...document.querySelectorAll('[data-mode]')];
-const modes = [
-  { color: '#2dffdf', cost: 0, name: 'Pulse' },
-  { color: '#ff39b7', cost: 12, name: 'Nova' },
-  { color: '#c5ff36', cost: 22, name: 'Phase' },
-];
+const context = canvas.getContext('2d', { alpha: false, willReadFrequently: true });
+const { width: worldWidth, height: worldHeight, columns, rows, tile } = WORLD;
 const width = 900;
 const height = 540;
-const startPosition = { x: 450, y: 506 };
-const launcher = { ...startPosition };
-const camera = { zoom: 1.35, x: 0, y: 0 };
-const cameraFocus = { ...startPosition };
-let zoomOffset = 0;
-let drag = null;
-const size = 15;
-const columns = width / size;
-const rows = height / size;
-const grid = new Uint8Array(columns * rows);
-const layers = new Uint8Array(grid.length);
-const revealed = new Uint8Array(grid.length);
-const shades = ['#7040ff', '#be46ff', '#ff39b7', '#426bff', '#20bbff', '#2dffdf'];
-const layerColors = ['#ff782b', '#ff285c', '#9b36ee'];
-const treasureTile = shades.length + 1;
-const maxUpgradeLevel = 5;
-const upgrades = { speed: 0, rate: 0, life: 0 };
-const baseBallLife = 12;
-const lifePerLevel = 6;
-let points = 0;
-const total = grid.length;
-let mined, lifetimeMined, field, nextFieldAt, charge, mode, angle, nextShot, balls, sparks;
+const minZoom = width / worldWidth;
+const maxZoom = 3;
+const start = { x: worldWidth / 2, y: worldHeight / 2 };
+const terrain = document.createElement('canvas');
+terrain.width = columns;
+terrain.height = rows;
+const tiles = terrain.getContext('2d', { alpha: false, willReadFrequently: true });
+const terrainImage = tiles.createImageData(columns, rows);
+let tileLeft = columns, tileTop = rows, tileRight = -1, tileBottom = -1;
+const ui = Object.fromEntries(['cleared', 'percent', 'pixel-count', 'treasure-count',
+  'charge', 'points', 'notice', 'save-status'].map(id => [id, document.getElementById(id)]));
+const shotButtons = [...document.querySelectorAll('[data-mode]')];
+const audio = new MineAudio();
+const camera = { x: 0, y: 0, zoom: 1.35, offset: 0, focusX: start.x, focusY: start.y };
+const origin = { ...start };
+const pointers = new Map();
+const sparks = [];
+const rings = [];
+const chargeLabels = [];
+const layerShades = [0, 17, 27, 37, 47];
+const SAVE_KEY = 'mine-the-void-world-600x360';
+let saveTimer = 0;
+let saveDirty = false;
+let hasProgress = false;
+const number = new Intl.NumberFormat();
+let mode = 0;
+let angle = -Math.PI / 2;
+let gesture = null;
+let hover = null;
+let keyboardFireSince = null;
+let dirtyHud = true;
+let noticeUntil = 0;
+let aspectScale = 1;
 
-function reset() {
-  Object.assign(launcher, startPosition);
-  Object.assign(cameraFocus, startPosition);
-  drag = null;
-  zoomOffset = 0;
-  camera.zoom = 1.35;
-  lifetimeMined = charge = nextShot = 0;
-  points = upgrades.speed = upgrades.rate = upgrades.life = 0;
-  field = 1;
-  angle = -Math.PI / 2;
-  balls = [];
-  sparks = [];
-  shotLabel.textContent = '● Ready';
-  select(0);
-  loadField();
-  updateCamera(1);
-  updateUpgrades();
+function showNotice(message, duration = 1.4, relic = false) {
+  ui.notice.classList.toggle('relic-toast', relic);
+  ui.notice.textContent = message;
+  noticeUntil = world.time + duration;
 }
 
-function loadField() {
-  revealed.fill(0);
-  for (const ball of balls) ball.contact = -1;
-  mined = 0;
-  nextFieldAt = null;
-  const phase = (field - 1) * 1.37;
-  const candidates = [];
-  for (let y = 0; y < rows; y++) {
-    for (let x = 0; x < columns; x++) {
-      const wave = Math.sin(x * .34 + y * .59 + phase) + Math.cos(y * .72 - x * .38 - phase * .6);
-      const index = y * columns + x;
-      grid[index] = 1 + Math.floor((x * .085 + y * .13 + wave * .4 + 6) % shades.length);
-      const hardness = Math.random();
-      layers[index] = 1 + Number(hardness >= .55) + Number(hardness >= .8) + Number(hardness >= .95);
-      candidates.push(index);
+function tileShade(state, index) {
+  const health = state.health[index];
+  return health ? layerShades[state.maxHealth[index] - health] : state.shades[index];
+}
+
+function paintTile(state, col, row) {
+  const index = row * columns + col;
+  const pixel = index * 4;
+  const shade = tileShade(state, index);
+  const prism = !state.health[index] && state.specialType[index] === TILE_TYPE.PRISM;
+  terrainImage.data[pixel] = prism ? 24 : shade;
+  terrainImage.data[pixel + 1] = prism ? 95 : shade;
+  terrainImage.data[pixel + 2] = prism ? 80 : shade;
+  tileLeft = Math.min(tileLeft, col);
+  tileTop = Math.min(tileTop, row);
+  tileRight = Math.max(tileRight, col);
+  tileBottom = Math.max(tileBottom, row);
+}
+
+function flushTerrain() {
+  if (tileRight < tileLeft) return;
+  tiles.putImageData(terrainImage, 0, 0, tileLeft, tileTop, tileRight - tileLeft + 1, tileBottom - tileTop + 1);
+  tileLeft = columns;
+  tileTop = rows;
+  tileRight = tileBottom = -1;
+}
+
+function resetTerrain(state) {
+  for (let index = 0; index < CELL_COUNT; index++) {
+    const pixel = index * 4;
+    const shade = tileShade(state, index);
+    const prism = !state.health[index] && state.specialType[index] === TILE_TYPE.PRISM;
+    terrainImage.data[pixel] = prism ? 24 : shade;
+    terrainImage.data[pixel + 1] = prism ? 95 : shade;
+    terrainImage.data[pixel + 2] = prism ? 80 : shade;
+    terrainImage.data[pixel + 3] = 255;
+  }
+  tileLeft = tileTop = 0;
+  tileRight = columns - 1;
+  tileBottom = rows - 1;
+  flushTerrain();
+}
+
+function scheduleSave() {
+  saveDirty = true;
+  if (!saveTimer) saveTimer = setTimeout(saveWorld, 1200);
+}
+
+function saveWorld() {
+  clearTimeout(saveTimer);
+  saveTimer = 0;
+  if (!saveDirty) return;
+  try {
+    const { damage, ...state } = world.snapshot();
+    let bytes = '';
+    for (let offset = 0; offset < damage.length; offset += 8192) {
+      bytes += String.fromCharCode(...damage.subarray(offset, offset + 8192));
     }
-  }
-  for (let i = 0; i < 3 && candidates.length; i++) {
-    const choice = Math.floor(Math.random() * candidates.length);
-    grid[candidates.splice(choice, 1)[0]] = treasureTile;
-  }
-  statusLabel.textContent = 'Field ' + field;
-  updateScore();
-}
-
-function select(index) {
-  mode = index;
-  buttons.forEach((button, i) => button.setAttribute('aria-pressed', String(index === i)));
-}
-
-function updateScore() {
-  chargeLabel.textContent = charge;
-  clearedLabel.textContent = Math.floor(mined / total * 100) + '%';
-  pixelsLabel.textContent = lifetimeMined.toLocaleString();
-}
-
-function updateUpgrades() {
-  pointsLabel.textContent = points;
-  for (const button of upgradeButtons) {
-    const level = upgrades[button.dataset.upgrade];
-    const cost = level + 1;
-    button.disabled = level === maxUpgradeLevel || points < cost;
-    button.querySelector('small').textContent = level === maxUpgradeLevel
-      ? 'Lv ' + level + ' · Max'
-      : 'Lv ' + level + ' · ' + cost + (cost === 1 ? ' point' : ' points');
+    localStorage.setItem(SAVE_KEY, JSON.stringify({
+      ...state, damage: btoa(bytes), view: [camera.focusX, camera.focusY, camera.zoom],
+    }));
+    saveDirty = false;
+    ui['save-status'].textContent = 'Saved on this device';
+  } catch {
+    ui['save-status'].textContent = 'Local save unavailable';
   }
 }
 
-function ballSpeed() {
-  return 460 + upgrades.speed * 36;
-}
-
-function buyUpgrade(type) {
-  const cost = upgrades[type] + 1;
-  if (upgrades[type] >= maxUpgradeLevel || points < cost) return;
-  const previousSpeed = ballSpeed();
-  points -= cost;
-  upgrades[type]++;
-  if (type === 'speed') {
-    const multiplier = ballSpeed() / previousSpeed;
-    for (const ball of balls) {
-      ball.vx *= multiplier;
-      ball.vy *= multiplier;
+function restoreWorld() {
+  try {
+    const raw = localStorage.getItem(SAVE_KEY);
+    if (!raw) return;
+    const state = JSON.parse(raw);
+    if (typeof state.damage !== 'string' || state.damage.length > CELL_COUNT * 4) return;
+    const legacy = state.version < 3;
+    state.damage = Uint8Array.from(atob(state.damage), character => character.charCodeAt(0));
+    if (!world.restore(state)) return;
+    hasProgress = state.damage.length > 0 || Object.values(world.ranks).some(Boolean);
+    if (Array.isArray(state.view) && state.view.length === 3 && state.view.every(Number.isFinite)) {
+      camera.focusX = clamp(state.view[0], 0, worldWidth);
+      camera.focusY = clamp(state.view[1], 0, worldHeight);
+      camera.zoom = clamp(state.view[2], minZoom, maxZoom);
+      camera.offset = camera.zoom - automaticZoom();
+      origin.x = camera.focusX;
+      origin.y = camera.focusY;
     }
-  } else if (type === 'life') {
-    for (const ball of balls) ball.life += lifePerLevel;
-  }
-  updateUpgrades();
-}
-
-function updateCamera(blend) {
-  if (drag) return;
-  const target = Math.max(1, Math.min(3, 1.35 - .35 * (total ? mined / total : 0) + zoomOffset));
-  camera.zoom += (target - camera.zoom) * blend;
-  const viewWidth = width / camera.zoom;
-  const viewHeight = height / camera.zoom;
-  camera.x = Math.max(0, Math.min(width - viewWidth, cameraFocus.x - viewWidth / 2));
-  camera.y = Math.max(0, Math.min(height - viewHeight, cameraFocus.y - viewHeight / 2));
-}
-
-function changeZoom(amount) {
-  const automatic = 1.35 - .35 * mined / total;
-  const current = Math.max(1, Math.min(3, automatic + zoomOffset));
-  zoomOffset = Math.max(1, Math.min(3, current + amount)) - automatic;
-  Object.assign(cameraFocus, launcher);
-}
-
-function pointerPosition(event) {
-  const rect = canvas.getBoundingClientRect();
-  return {
-    x: camera.x + (event.clientX - rect.left) * width / rect.width / camera.zoom,
-    y: camera.y + (event.clientY - rect.top) * height / rect.height / camera.zoom,
-  };
-}
-
-function aim(x, y) {
-  if (x !== launcher.x || y !== launcher.y) angle = Math.atan2(y - launcher.y, x - launcher.x);
-}
-
-function moveLauncher(x, y) {
-  launcher.x = Math.max(12, Math.min(width - 12, x));
-  launcher.y = Math.max(30, Math.min(height - 12, y));
-}
-
-function fire() {
-  const now = performance.now();
-  if (now < nextShot) return;
-  const shot = modes[mode];
-  if (shot.cost > charge) {
-    shotLabel.textContent = shot.name + ' needs ' + shot.cost + ' charge';
-    return;
-  }
-  charge -= shot.cost;
-  updateScore();
-  nextShot = now + 135 - upgrades.rate * 12;
-  const relaunch = balls.length >= 40;
-  const ball = relaunch ? balls.shift() : {};
-  shotLabel.textContent = relaunch ? '● Relaunched ' + shot.name : '● ' + shot.name;
-  Object.assign(ball, { ...launcher, vx: Math.cos(angle) * ballSpeed(), vy: Math.sin(angle) * ballSpeed(),
-    mode, color: shot.color, trail: [], contact: -1,
-    life: baseBallLife + upgrades.life * lifePerLevel });
-  balls.push(ball);
-}
-
-function mine(x, y, color) {
-  const index = y * columns + x;
-  if (x < 0 || x >= columns || y < 0 || y >= rows || !grid[index]) return;
-  layers[index]--;
-  if (layers[index]) {
-    revealed[index] = layers[index];
-    return;
-  }
-  revealed[index] = grid[index];
-  grid[index] = 0;
-  mined++;
-  lifetimeMined++;
-  charge++;
-  if (revealed[index] === treasureTile) {
-    points++;
-    statusLabel.textContent = 'Field ' + field + ' · Treasure +1 point';
-    updateUpgrades();
-    color = '#ffe652';
-  }
-  for (let i = 0; i < 3; i++) {
-    sparks.push({ x: (x + .5) * size, y: (y + .5) * size,
-      vx: (Math.random() - .5) * 210, vy: (Math.random() - .5) * 210, life: .38, color });
-  }
-  if (mined === total) {
-    nextFieldAt = performance.now() + 750;
-    statusLabel.textContent = 'Field ' + field + ' cleared';
+    ui['save-status'].textContent = 'Saved world loaded';
+    if (legacy) scheduleSave();
+  } catch {
+    ui['save-status'].textContent = 'Local save unavailable';
   }
 }
 
-function step(ball, dt) {
-  const previousX = ball.x;
-  const previousY = ball.y;
-  ball.x += ball.vx * dt;
-  ball.y += ball.vy * dt;
-  if (ball.x < 5 || ball.x > width - 5) {
-    ball.x = Math.max(5, Math.min(width - 5, ball.x));
-    ball.vx *= -1;
+function treasureFlight(x, y, count = 10) {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const arena = canvas.getBoundingClientRect();
+  const startX = clamp(arena.left + (x - camera.x) * camera.zoom * arena.width / width, arena.left, arena.right);
+  const startY = clamp(arena.top + (y - camera.y) * camera.zoom * arena.height / height, arena.top, arena.bottom);
+  const target = ui.points.getBoundingClientRect();
+  const dx = target.left + target.width / 2 - startX;
+  const dy = target.top + target.height / 2 - startY;
+  for (let i = 0; i < count; i++) {
+    const particle = document.createElement('i');
+    particle.className = 'gold-particle';
+    particle.style.left = startX + 'px';
+    particle.style.top = startY + 'px';
+    document.body.append(particle);
+    const animation = particle.animate([
+      { transform: 'translate(0, 0) rotate(0deg)', opacity: 1 },
+      { transform: `translate(${(Math.random() - .5) * 62}px, -24px) rotate(120deg)`, offset: .29 },
+      { transform: `translate(${dx}px, ${dy}px) rotate(280deg)`, opacity: .2 },
+    ], { duration: 550 + i * 28, easing: 'cubic-bezier(.25,.1,.4,1)' });
+    animation.onfinish = animation.oncancel = () => particle.remove();
   }
-  if (ball.y < 5 || ball.y > height - 5) {
-    ball.y = Math.max(5, Math.min(height - 5, ball.y));
-    ball.vy *= -1;
+}
+
+function burst(x, y, color, count = 3) {
+  for (let i = 0; i < count && sparks.length < 380; i++) {
+    const life = .22 + Math.random() * .28;
+    sparks.push({ x, y, color, vx: (Math.random() - .5) * 190,
+      vy: (Math.random() - .5) * 190, life, duration: life });
   }
-  const x = Math.floor(ball.x / size);
-  const y = Math.floor(ball.y / size);
-  const index = x >= 0 && x < columns && y >= 0 && y < rows ? y * columns + x : -1;
-  if (ball.contact === index) return;
-  ball.contact = index;
-  if (index === -1 || !grid[index]) return;
-  mine(x, y, ball.color);
-  if (ball.mode === 1) {
-    for (let dy = -1; dy <= 1; dy++) {
-      for (let dx = -1; dx <= 1; dx++) {
-        if (dx || dy) mine(x + dx, y + dy, ball.color);
+}
+
+function gameEvent(event, data) {
+  if ((event === 'hit' && !data.health) || event === 'world' ||
+      event === 'upgrade' || event === 'respec' || event === 'shot') dirtyHud = true;
+  const visible = !data || !Number.isInteger(data.col) || isVisible((data.col + .5) * tile, (data.row + .5) * tile, 20);
+  if (visible || data?.treasure || event === 'relic' || event === 'mine-blast') audio.play(event, data, world.found);
+  if (event === 'world') {
+    resetTerrain(world);
+    codexMenu.update();
+  } else if (event === 'relic') {
+    codexMenu.update(true);
+    burst((data.col + .5) * tile, (data.row + .5) * tile, GOLD, 23);
+    showNotice('Void relic unearthed: ' + data.relic.name, 5, true);
+  } else if (event === 'capacitor' && visible) {
+    if (chargeLabels.length < 18) chargeLabels.push({
+      x: (data.col + .5) * tile, y: (data.row + .5) * tile, life: .8,
+    });
+    if (rings.length < 24) rings.push({
+      x: (data.col + .5) * tile, y: (data.row + .5) * tile, duration: .36, life: .36, radius: 2, event,
+    });
+  } else if (event === 'complete') {
+    burst(camera.focusX, camera.focusY, GOLD, 32);
+    showNotice('World cleared · 216,000 tiles', 5);
+  } else if (event === 'nova' || event === 'singularity' || event === 'jackpot' || event === 'mine-blast' || event === 'prism') {
+    if (visible && rings.length < 24) {
+      const duration = event === 'nova' ? (world.ranks.singularity_reaction ? .45 : .22) : .4;
+      const radius = data.radius ?? 3;
+      rings.push({ x: (data.col + .5) * tile, y: (data.row + .5) * tile, life: duration, duration, radius, event });
+      if (event !== 'nova') burst((data.col + .5) * tile, (data.row + .5) * tile,
+        event === 'jackpot' ? GOLD : event === 'mine-blast' ? SHOTS[1].color : SHOTS[2].color, 18);
+    }
+  } else if (event === 'hit') {
+    paintTile(world, data.col, data.row);
+    const x = (data.col + .5) * tile;
+    const y = (data.row + .5) * tile;
+    hasProgress = true;
+    if (visible && !data.health) burst(x, y, data.treasure ? GOLD : SHOTS[data.mode].color);
+    if (data.treasure) {
+      treasureFlight(x, y, data.goldValue === 2 ? 20 : 10);
+      if (data.goldValue === 2 && visible) {
+        burst(x, y, GOLD, 14);
+        if (rings.length < 24) rings.push({ x, y, duration: .4, life: .4, radius: 2, event: 'jackpot' });
+      }
+      if (!ui.notice.classList.contains('relic-toast') || !ui.notice.textContent) {
+        showNotice(data.goldValue === 2 ? 'Vault core +2 upgrade points' : 'Treasure +1 upgrade point');
       }
     }
   }
-  if (ball.mode !== 2) {
-    if (Math.floor(previousX / size) !== x) ball.vx *= -1;
-    else if (Math.floor(previousY / size) !== y) ball.vy *= -1;
+  if (event === 'hit' || event === 'upgrade' || event === 'respec' || event === 'shot' || event === 'mine-blast' || event === 'relic') scheduleSave();
+}
+
+const world = new MineWorld();
+world.onEvent = gameEvent;
+const skillMenu = mountSkillMenu(world, audio, cancelInput);
+const codexMenu = mountCodex(world, cancelInput);
+
+function setMode(next, report = false) {
+  if (world.shotCost(next) > world.charge) {
+    if (report) showNotice(SHOTS[next].name + ' needs ' + world.shotCost(next) + ' charge');
+    return false;
   }
-  updateScore();
+  mode = next;
+  dirtyHud = true;
+  return true;
+}
+
+function cycleMode(direction) {
+  for (let offset = 1; offset <= SHOTS.length; offset++) {
+    if (setMode((mode + offset * direction + SHOTS.length) % SHOTS.length)) break;
+  }
+}
+
+function updateHud() {
+  ui.cleared.value = world.cleared;
+  ui.percent.textContent = (Math.floor(world.cleared * 10000 / CELL_COUNT) / 100) + '%';
+  ui['pixel-count'].textContent = number.format(world.cleared) + ' / ' + number.format(CELL_COUNT);
+  ui['treasure-count'].textContent = world.found + '/' + world.treasures.size;
+  ui.charge.textContent = number.format(world.charge);
+  ui.points.textContent = number.format(world.points);
+  ui.points.classList.toggle('ready', world.points > 0);
+  shotButtons.forEach((button, index) => {
+    const cost = world.shotCost(index);
+    button.disabled = world.charge < cost;
+    button.querySelector('small').textContent = cost ? cost + ' charge' : 'Free';
+    button.setAttribute('aria-pressed', String(mode === index));
+  });
+  dirtyHud = false;
+}
+
+function automaticZoom() {
+  return 1.35 - .35 * world.cleared / CELL_COUNT;
+}
+
+function placeCamera() {
+  camera.x = clamp(camera.focusX - width / (2 * camera.zoom), 0, Math.max(0, worldWidth - width / camera.zoom));
+  camera.y = clamp(camera.focusY - height / (2 * camera.zoom), 0, Math.max(0, worldHeight - height / camera.zoom));
+}
+
+function updateCamera(dt) {
+  if (!gesture) {
+    const target = clamp(automaticZoom() + camera.offset, minZoom, maxZoom);
+    const delta = target - camera.zoom;
+    if (Math.abs(delta) > 1e-8) camera.zoom += delta * (1 - Math.exp(-dt * 7));
+    placeCamera();
+  }
+}
+
+function setZoom(zoom, anchor) {
+  const next = clamp(zoom, minZoom, maxZoom);
+  const screenX = (anchor.x - camera.x) * camera.zoom;
+  const screenY = (anchor.y - camera.y) * camera.zoom;
+  camera.zoom = next;
+  camera.offset = next - automaticZoom();
+  camera.focusX = anchor.x + (width / 2 - screenX) / next;
+  camera.focusY = anchor.y + (height / 2 - screenY) / next;
+  placeCamera();
+  scheduleSave();
+}
+
+function pan(dx, dy) {
+  camera.focusX = camera.x + (width / 2 - dx) / camera.zoom;
+  camera.focusY = camera.y + (height / 2 - dy) / camera.zoom;
+  placeCamera();
+  scheduleSave();
+}
+
+function screenPoint(event) {
+  const rect = canvas.getBoundingClientRect();
+  return { x: (event.clientX - rect.left) * width / rect.width, y: (event.clientY - rect.top) * height / rect.height };
+}
+
+function toWorld(point) {
+  return { x: camera.x + point.x / camera.zoom, y: camera.y + point.y / camera.zoom };
+}
+
+function midpoint(a, b) {
+  return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+}
+
+function distance(a, b) {
+  return Math.hypot(a.x - b.x, a.y - b.y);
+}
+
+function aim(point) {
+  const target = toWorld(point);
+  angle = Math.atan2(target.y - origin.y, target.x - origin.x);
+}
+
+function resizeCanvas() {
+  const bounds = canvas.getBoundingClientRect();
+  aspectScale = Math.min(Math.min(devicePixelRatio || 1, 2) * bounds.width / width, 1);
+  canvas.width = Math.max(1, Math.round(width * aspectScale));
+  canvas.height = Math.max(1, Math.round(height * aspectScale));
+}
+
+function makeOrb(color) {
+  const sprite = document.createElement('canvas');
+  sprite.width = sprite.height = 48;
+  const paint = sprite.getContext('2d');
+  const glow = paint.createRadialGradient(24, 24, 1, 24, 24, 24);
+  glow.addColorStop(0, '#ffffff');
+  glow.addColorStop(.2, color);
+  glow.addColorStop(.34, color + '88');
+  glow.addColorStop(1, color + '00');
+  paint.fillStyle = glow;
+  paint.fillRect(0, 0, 48, 48);
+  return sprite;
+}
+
+const orbs = SHOTS.map(shot => makeOrb(shot.color));
+
+function drawBall(ball, pulseOpacity, crowded) {
+  const ctx = context;
+  const color = SHOTS[ball.mode].color;
+  const opacity = clamp(ball.life / 2, 0, 1) * (ball.mode === 0 ? pulseOpacity : 1);
+  if (!crowded) {
+    ctx.globalAlpha = opacity * .47;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = (ball.mode === 2 ? 2.8 : 1.7) / Math.min(1, camera.zoom);
+    ctx.beginPath();
+    for (let i = 0; i < ball.trailCount; i++) {
+      const index = ((ball.trailHead + 8 - ball.trailCount + i) % 8) * 2;
+      ctx.lineTo(ball.trail[index], ball.trail[index + 1]);
+    }
+    ctx.lineTo(ball.x, ball.y);
+    ctx.stroke();
+  }
+  ctx.globalAlpha = opacity;
+  const radius = (ball.mode === 1 ? 15 + 2 * Math.sin(world.time * 16) : 12) *
+    (ball.mini ? .6 : 1) / Math.min(1, camera.zoom);
+  if (ball.charged) {
+    const halo = radius * 1.35;
+    ctx.drawImage(orbs[0], ball.x - halo, ball.y - halo, halo * 2, halo * 2);
+  }
+  ctx.drawImage(orbs[ball.mode], ball.x - radius, ball.y - radius, radius * 2, radius * 2);
+}
+
+function drawCrowdedTrails(balls, pulseOpacity) {
+  const ctx = context;
+  for (let mode = 0; mode < SHOTS.length; mode++) {
+    ctx.strokeStyle = SHOTS[mode].color;
+    ctx.lineWidth = (mode === 2 ? 2.8 : 1.7) / Math.min(1, camera.zoom);
+    for (let band = 0; band < 4; band++) {
+      ctx.globalAlpha = .47 * ((band + 1) / 4) * (mode === 0 ? pulseOpacity : 1);
+      ctx.beginPath();
+      let count = 0;
+      for (const ball of balls) {
+        if (ball.mode !== mode || Math.min(3, Math.floor(ball.life * 2)) !== band || !ball.trailCount) continue;
+        const oldest = ((ball.trailHead + 8 - Math.min(4, ball.trailCount)) % 8) * 2;
+        ctx.moveTo(ball.trail[oldest], ball.trail[oldest + 1]);
+        ctx.lineTo(ball.x, ball.y);
+        count++;
+      }
+      if (count) ctx.stroke();
+    }
+  }
+}
+
+function isVisible(x, y, margin = 0) {
+  return x >= camera.x - margin && x <= camera.x + width / camera.zoom + margin &&
+    y >= camera.y - margin && y <= camera.y + height / camera.zoom + margin;
+}
+
+function drawGrid() {
+  if (camera.zoom * aspectScale * tile < 8) return;
+  const right = Math.min(worldWidth, camera.x + width / camera.zoom);
+  const bottom = Math.min(worldHeight, camera.y + height / camera.zoom);
+  context.strokeStyle = '#77777722';
+  context.lineWidth = 1 / (camera.zoom * aspectScale);
+  context.beginPath();
+  for (let x = Math.ceil(camera.x / tile) * tile; x < right; x += tile) {
+    context.moveTo(x, camera.y);
+    context.lineTo(x, bottom);
+  }
+  for (let y = Math.ceil(camera.y / tile) * tile; y < bottom; y += tile) {
+    context.moveTo(camera.x, y);
+    context.lineTo(right, y);
+  }
+  context.stroke();
+  drawBuriedDetails(right, bottom);
+}
+
+function drawBuriedDetails(right, bottom) {
+  const ctx = context;
+  const goldHint = world.unlockedRelics.has('obsidian_lens') ? 3 : 2;
+  const pulse = .65 + Math.sin(world.time * 5) * .2;
+  const firstRow = Math.floor(camera.y / tile);
+  const firstCol = Math.floor(camera.x / tile);
+  const lastRow = Math.min(rows, Math.ceil(bottom / tile));
+  const lastCol = Math.min(columns, Math.ceil(right / tile));
+  for (let row = firstRow; row < lastRow; row++) {
+    for (let col = firstCol; col < lastCol; col++) {
+      const index = row * columns + col;
+      const type = world.specialType[index];
+      if (!type) continue;
+      const health = world.health[index];
+      const active = type === TILE_TYPE.PRISM && !health;
+      const facet = type === TILE_TYPE.VAULT_WALL && health > 0 && health < world.maxHealth[index];
+      if (!active && !facet && (!health || health > (type === TILE_TYPE.GOLD ? goldHint : 2) ||
+          health === world.maxHealth[index])) continue;
+      const x = col * tile;
+      const y = row * tile;
+      ctx.globalAlpha = active ? .85 : pulse;
+      ctx.beginPath();
+      if (type === TILE_TYPE.PRISM || type === TILE_TYPE.CAPACITOR) {
+        ctx.strokeStyle = type === TILE_TYPE.PRISM ? SHOTS[2].color : SHOTS[0].color;
+        ctx.moveTo(x + 7.5, y + 2);
+        ctx.lineTo(x + 12.5, y + 7.5);
+        ctx.lineTo(x + 7.5, y + 13);
+        ctx.lineTo(x + 2.5, y + 7.5);
+        ctx.closePath();
+        if (active) {
+          ctx.fillStyle = '#2ee59d30';
+          ctx.fill();
+          ctx.moveTo(x + 3, y + 7.5);
+          ctx.lineTo(x + 12, y + 7.5);
+        }
+      } else if (type === TILE_TYPE.VOLATILE_MINE) {
+        ctx.strokeStyle = SHOTS[1].color;
+        ctx.moveTo(x + 3, y + 9);
+        ctx.lineTo(x + 9, y + 3);
+        ctx.moveTo(x + 6, y + 12);
+        ctx.lineTo(x + 12, y + 6);
+      } else if (facet) {
+        ctx.strokeStyle = '#606574';
+        ctx.moveTo(x + 2, y + 12);
+        ctx.lineTo(x + 2, y + 2);
+        ctx.lineTo(x + 12, y + 2);
+      } else {
+        ctx.strokeStyle = GOLD;
+        ctx.moveTo(x + 2, y + 5);
+        ctx.lineTo(x + 7, y + 8);
+        ctx.lineTo(x + 11, y + 5);
+        ctx.lineTo(x + 13, y + 11);
+        if (type === TILE_TYPE.RELIC_QUAD) {
+          ctx.moveTo(x, y + 8);
+          ctx.lineTo(x + tile, y + 8);
+          ctx.moveTo(x + 7, y);
+          ctx.lineTo(x + 7, y + tile);
+        }
+      }
+      ctx.stroke();
+    }
+  }
+  ctx.globalAlpha = 1;
 }
 
 function draw() {
-  ctx.fillStyle = '#000';
-  ctx.fillRect(0, 0, width, height);
-  ctx.save();
-  ctx.scale(camera.zoom, camera.zoom);
-  ctx.translate(-camera.x, -camera.y);
-  for (let i = 0; i < grid.length; i++) {
-    const value = revealed[i];
-    if (!value) continue;
-    ctx.fillStyle = grid[i] ? layerColors[value - 1] : shades[value - 1] ?? '#ffe652';
-    ctx.fillRect(i % columns * size, Math.floor(i / columns) * size, size - 2, size - 2);
-  }
+  const ctx = context;
+  flushTerrain();
+  ctx.setTransform(aspectScale, 0, 0, aspectScale, 0, 0);
+  ctx.globalAlpha = 1;
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(terrain, camera.x / tile, camera.y / tile,
+    width / (camera.zoom * tile), height / (camera.zoom * tile), 0, 0, width, height);
+  ctx.setTransform(aspectScale * camera.zoom, 0, 0, aspectScale * camera.zoom,
+    -camera.x * aspectScale * camera.zoom, -camera.y * aspectScale * camera.zoom);
+  drawGrid();
+  ctx.imageSmoothingEnabled = true;
   for (const spark of sparks) {
-    ctx.globalAlpha = spark.life / .38;
+    ctx.globalAlpha = spark.life / spark.duration;
     ctx.fillStyle = spark.color;
-    ctx.fillRect(spark.x, spark.y, 3, 3);
+    ctx.fillRect(spark.x, spark.y, 2.5, 2.5);
   }
-  ctx.globalAlpha = 1;
-  for (const ball of balls) {
-    const opacity = Math.min(1, ball.life / 2);
-    ctx.strokeStyle = ball.color;
-    ctx.globalAlpha = .35 * opacity;
-    ctx.lineWidth = 2;
+  for (const ring of rings) {
+    const remaining = ring.life / ring.duration;
+    const radius = 3 + (ring.radius + .5) * tile * (1 - remaining);
+    ctx.globalAlpha = remaining * .65;
+    ctx.strokeStyle = ring.event === 'jackpot' ? GOLD : ring.event === 'capacitor' ? SHOTS[0].color
+      : ring.event === 'prism' ? SHOTS[2].color : SHOTS[1].color;
+    ctx.lineWidth = 1.8 / Math.min(1, camera.zoom);
     ctx.beginPath();
-    for (const point of ball.trail) ctx.lineTo(point.x, point.y);
-    ctx.lineTo(ball.x, ball.y);
+    ctx.arc(ring.x, ring.y, radius, 0, Math.PI * 2);
     ctx.stroke();
-    ctx.globalAlpha = opacity;
-    orb(ball.x, ball.y, 4, ball.color);
+    if (ring.event === 'singularity') {
+      ctx.strokeStyle = SHOTS[2].color;
+      ctx.beginPath();
+      ctx.arc(ring.x, ring.y, radius * .76, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+  if (chargeLabels.length) {
+    ctx.fillStyle = SHOTS[0].color;
+    ctx.font = `700 ${11 / camera.zoom}px Inter, sans-serif`;
+    ctx.textAlign = 'center';
+    for (const label of chargeLabels) {
+      ctx.globalAlpha = label.life / .8;
+      ctx.fillText('+20 CHARGE', label.x, label.y - (1 - label.life / .8) * 28 / camera.zoom);
+    }
+    ctx.textAlign = 'start';
+  }
+  const sonarRange = world.stats.sonarRadius * tile;
+  if (sonarRange) {
+    const pulse = world.time % 1.2 / 1.2;
+    ctx.strokeStyle = GOLD;
+    ctx.globalAlpha = .65 * (1 - pulse);
+    ctx.lineWidth = 1.6 / Math.min(1, camera.zoom);
+    for (const index of world.treasures) {
+      if (!world.health[index]) continue;
+      const x = (index % columns + .5) * tile;
+      const y = (Math.floor(index / columns) + .5) * tile;
+      if ((x - origin.x) ** 2 + (y - origin.y) ** 2 > sonarRange ** 2) continue;
+      ctx.beginPath();
+      ctx.arc(x, y, 4 + 17 * pulse, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+  let pulseCount = 0;
+  for (const ball of world.balls) if (ball.mode === 0) pulseCount++;
+  const visibleBalls = world.balls.filter(ball => isVisible(ball.x, ball.y, 160 / camera.zoom));
+  const crowded = visibleBalls.length > 240;
+  const pulseOpacity = pulseCount > 50 ? .65 : 1;
+  if (crowded) drawCrowdedTrails(visibleBalls, pulseOpacity);
+  for (const ball of visibleBalls) drawBall(ball, pulseOpacity, crowded);
+
+  const color = SHOTS[mode].color;
+  for (let i = 1; i <= 14; i++) {
+    ctx.globalAlpha = 1 - i / 15;
+    ctx.fillStyle = color;
+    ctx.fillRect(origin.x + Math.cos(angle) * i * 8 / camera.zoom, origin.y + Math.sin(angle) * i * 8 / camera.zoom, 2 / camera.zoom, 2 / camera.zoom);
   }
   ctx.globalAlpha = 1;
-  const accent = modes[mode].color;
-  for (let i = 1; i <= 11; i++) {
-    ctx.globalAlpha = 1 - i / 12;
-    ctx.fillStyle = accent;
-    ctx.fillRect(launcher.x + Math.cos(angle) * i * 10, launcher.y + Math.sin(angle) * i * 10, 2, 2);
-  }
-  ctx.globalAlpha = 1;
-  orb(launcher.x, launcher.y, 7, accent);
-  ctx.restore();
+  const radius = 15 / camera.zoom;
+  ctx.drawImage(orbs[mode], origin.x - radius, origin.y - radius, radius * 2, radius * 2);
 }
 
-function orb(x, y, radius, color) {
-  ctx.shadowBlur = 18;
-  ctx.shadowColor = color;
-  ctx.fillStyle = color;
-  ctx.beginPath();
-  ctx.arc(x, y, radius, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.shadowBlur = 0;
-  ctx.fillStyle = '#fff';
-  ctx.beginPath();
-  ctx.arc(x, y, radius * .4, 0, Math.PI * 2);
-  ctx.fill();
-}
-
-let previous = performance.now();
-function frame(now) {
-  const dt = Math.min(.035, (now - previous) / 1000);
-  previous = now;
-  if (nextFieldAt !== null && now >= nextFieldAt) {
-    field++;
-    loadField();
+function updateEffects(dt) {
+  for (let i = chargeLabels.length - 1; i >= 0; i--) {
+    chargeLabels[i].life -= dt;
+    if (chargeLabels[i].life <= 0) chargeLabels.splice(i, 1);
   }
-  for (const ball of balls) {
-    ball.trail.push({ x: ball.x, y: ball.y });
-    if (ball.trail.length > 7) ball.trail.shift();
-    const activeTime = Math.min(dt, ball.life);
-    const steps = Math.max(1, Math.ceil(activeTime / .008));
-    for (let i = 0; i < steps; i++) step(ball, activeTime / steps);
-    ball.life -= activeTime;
-  }
-  balls = balls.filter(ball => ball.life > 0);
-  for (const spark of sparks) {
-    spark.x += spark.vx * dt;
-    spark.y += spark.vy * dt;
+  for (let i = sparks.length - 1; i >= 0; i--) {
+    const spark = sparks[i];
     spark.life -= dt;
+    if (spark.life <= 0) {
+      sparks[i] = sparks.at(-1);
+      sparks.pop();
+    } else {
+      spark.x += spark.vx * dt;
+      spark.y += spark.vy * dt;
+    }
   }
-  sparks = sparks.filter(spark => spark.life > 0);
-  updateCamera(1 - Math.exp(-dt * 7));
+  for (let i = rings.length - 1; i >= 0; i--) {
+    rings[i].life -= dt;
+    if (rings[i].life <= 0) rings.splice(i, 1);
+  }
+}
+
+function fireOnce(report = false, holdSeconds = 0) {
+  if (world.shotCost(mode) > world.charge) {
+    if (report) showNotice(SHOTS[mode].name + ' needs ' + world.shotCost(mode) + ' charge');
+    return false;
+  }
+  return world.fire(mode, origin, angle, holdSeconds);
+}
+
+function cancelInput() {
+  gesture = null;
+  hover = null;
+  pointers.clear();
+  keyboardFireSince = null;
+}
+
+canvas.addEventListener('pointerdown', event => {
+  if (event.button !== 0 && event.button !== 1) return;
+  if (gesture && event.pointerType !== 'touch') return;
+  event.preventDefault();
+  canvas.focus({ preventScroll: true });
+  audio.unlock();
+  const point = screenPoint(event);
+  hover = null;
+  pointers.set(event.pointerId, point);
+  canvas.setPointerCapture(event.pointerId);
+  if (pointers.size === 2) {
+    gesture = { type: 'pinch' };
+  } else if (pointers.size === 1) {
+    const type = event.shiftKey || event.button === 1 ? 'pan' : 'shot';
+    gesture = { id: event.pointerId, type, point, since: world.time, aiming: false, fired: false };
+    if (type === 'shot') Object.assign(origin, toWorld(point));
+  }
+});
+
+canvas.addEventListener('pointermove', event => {
+  const point = screenPoint(event);
+  if (!gesture) {
+    if (event.pointerType === 'mouse') {
+      hover = point;
+      Object.assign(origin, toWorld(point));
+    }
+    return;
+  }
+  const previousPoint = pointers.get(event.pointerId);
+  if (!previousPoint) return;
+  pointers.set(event.pointerId, point);
+  if (gesture.type === 'pinch' && pointers.size === 2) {
+    const other = [...pointers].find(([id]) => id !== event.pointerId)[1];
+    const previousCenter = midpoint(previousPoint, other);
+    const center = midpoint(point, other);
+    const anchor = toWorld(previousCenter);
+    setZoom(camera.zoom * distance(point, other) / Math.max(1, distance(previousPoint, other)), anchor);
+    pan(center.x - previousCenter.x, center.y - previousCenter.y);
+  } else if (gesture.id === event.pointerId && gesture.type === 'pan') {
+    pan(point.x - previousPoint.x, point.y - previousPoint.y);
+  } else if (gesture.id === event.pointerId && gesture.type === 'shot') {
+    gesture.aiming ||= distance(point, gesture.point) > 7;
+    if (gesture.aiming) aim(point);
+  }
+});
+
+function endPointer(event, fire) {
+  if (!pointers.delete(event.pointerId) || !gesture) return;
+  if (gesture.type === 'pinch') {
+    if (!pointers.size) gesture = null;
+    return;
+  }
+  if (gesture.id !== event.pointerId) return;
+  if (fire && gesture.type === 'shot') {
+    const point = screenPoint(event);
+    if (distance(point, gesture.point) > 7) {
+      aim(point);
+      gesture.aiming = true;
+    }
+    if (!gesture.fired || gesture.aiming) fireOnce(true);
+  }
+  gesture = null;
+}
+
+canvas.addEventListener('pointerup', event => endPointer(event, true));
+canvas.addEventListener('pointerleave', () => { hover = null; });
+canvas.addEventListener('pointercancel', event => endPointer(event, false));
+canvas.addEventListener('lostpointercapture', event => endPointer(event, false));
+canvas.addEventListener('contextmenu', event => {
+  event.preventDefault();
+  cycleMode(1);
+});
+canvas.addEventListener('wheel', event => {
+  if (!event.deltaY || event.ctrlKey || event.metaKey || gesture) return;
+  event.preventDefault();
+  setZoom(camera.zoom * (event.deltaY < 0 ? 1.22 : 1 / 1.22), toWorld(screenPoint(event)));
+}, { passive: false });
+
+const movement = { w: [0, -14], a: [-14, 0], s: [0, 14], d: [14, 0] };
+document.addEventListener('keydown', event => {
+  if (event.altKey || event.ctrlKey || event.metaKey) return;
+  const key = event.key.toLowerCase();
+  if (key === 'c' && !skillMenu.open) {
+    event.preventDefault();
+    if (!event.repeat) codexMenu.toggle();
+    return;
+  }
+  if (codexMenu.open) return;
+  if (key === 'tab' && !event.shiftKey && (skillMenu.open || event.target === canvas ||
+      event.target === document.body || event.target.closest?.('#open-skills'))) {
+    event.preventDefault();
+    if (!event.repeat) skillMenu.toggle();
+    return;
+  }
+  if (skillMenu.open) return;
+  if (['1', '2', '3'].includes(key)) {
+    setMode(Number(key) - 1, true);
+  } else if (key === 'q' || key === 'e') {
+    if (!event.repeat) cycleMode(key === 'q' ? -1 : 1);
+  } else if (event.target === canvas || event.target === document.body) {
+    if (key === ' ') {
+      event.preventDefault();
+      if (keyboardFireSince === null) {
+        audio.unlock();
+        keyboardFireSince = world.time;
+        fireOnce(true);
+      }
+    } else if (!gesture && (key === 'arrowleft' || key === 'arrowright')) {
+      event.preventDefault();
+      angle += key === 'arrowleft' ? -.09 : .09;
+    } else if (!gesture && Object.hasOwn(movement, key)) {
+      hover = null;
+      origin.x = clamp(origin.x + movement[key][0], 0, worldWidth - .001);
+      origin.y = clamp(origin.y + movement[key][1], 0, worldHeight - .001);
+    }
+  }
+});
+document.addEventListener('keyup', event => { if (event.key === ' ') keyboardFireSince = null; });
+window.addEventListener('blur', cancelInput);
+
+for (const button of shotButtons) {
+  button.addEventListener('click', () => { audio.unlock(); setMode(Number(button.dataset.mode)); });
+}
+document.querySelector('#mute').addEventListener('click', event => {
+  const muted = audio.toggle();
+  event.currentTarget.setAttribute('aria-pressed', String(muted));
+  event.currentTarget.textContent = muted ? 'Sound off' : 'Sound on';
+});
+document.querySelector('#reset').addEventListener('click', () => {
+  if (hasProgress && !window.confirm('Start a new world and erase this saved run?')) return;
+  cancelInput();
+  sparks.length = rings.length = chargeLabels.length = 0;
+  mode = 0;
+  angle = -Math.PI / 2;
+  Object.assign(origin, start);
+  Object.assign(camera, { zoom: 1.35, offset: 0, focusX: start.x, focusY: start.y });
+  placeCamera();
+  ui.notice.textContent = '';
+  world.reset();
+  hasProgress = false;
+  saveDirty = true;
+  saveWorld();
+});
+for (const [id, direction] of [['zoom-in', 1], ['zoom-out', -1]]) {
+  document.getElementById(id).addEventListener('click', () => {
+    setZoom(camera.zoom * 1.35 ** direction, toWorld({ x: width / 2, y: height / 2 }));
+  });
+}
+
+document.querySelector('#zoom-fit').addEventListener('click', () => {
+  setZoom(minZoom, start);
+});
+window.addEventListener('pagehide', saveWorld);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) saveWorld();
+});
+
+let previousFrame = performance.now();
+function frame(now) {
+  const dt = clamp((now - previousFrame) / 1000, 0, .05);
+  previousFrame = now;
+  if (skillMenu.open || codexMenu.open) {
+    if (dirtyHud) updateHud();
+    requestAnimationFrame(frame);
+    return;
+  }
+  if (dt > 0) world.advance(dt);
+  if (keyboardFireSince !== null) fireOnce(false, world.time - keyboardFireSince);
+  if (gesture?.type === 'shot' && !gesture.aiming && world.time - gesture.since >= .19) {
+    gesture.fired = fireOnce(false, world.time - gesture.since) || gesture.fired;
+  }
+  if (dirtyHud) updateHud();
+  if (ui.notice.textContent && world.time >= noticeUntil) ui.notice.textContent = '';
+  updateCamera(dt);
+  if (hover && !gesture) Object.assign(origin, toWorld(hover));
+  updateEffects(dt);
   draw();
   requestAnimationFrame(frame);
 }
 
-buttons.forEach((button, index) => button.addEventListener('click', () => select(index)));
-upgradeButtons.forEach(button => button.addEventListener('click', () => buyUpgrade(button.dataset.upgrade)));
-document.querySelector('#reset').addEventListener('click', reset);
-document.querySelector('#zoom-in').addEventListener('click', () => changeZoom(.25));
-document.querySelector('#zoom-out').addEventListener('click', () => changeZoom(-.25));
-canvas.addEventListener('wheel', event => {
-  if (!event.deltaY || event.ctrlKey || event.metaKey) return;
-  event.preventDefault();
-  changeZoom(event.deltaY < 0 ? .15 : -.15);
-}, { passive: false });
-function aimFromDrag(event) {
-  if (Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 4) return;
-  const { x, y } = pointerPosition(event);
-  aim(x, y);
-}
-
-canvas.addEventListener('pointermove', event => {
-  if (drag) {
-    if (event.pointerId === drag.id) aimFromDrag(event);
-  } else if (event.pointerType === 'mouse') {
-    Object.assign(launcher, pointerPosition(event));
-  }
-});
-canvas.addEventListener('pointerdown', event => {
-  if (event.button !== 0 || drag) return;
-  Object.assign(launcher, pointerPosition(event));
-  drag = { id: event.pointerId, x: event.clientX, y: event.clientY };
-  canvas.setPointerCapture(event.pointerId);
-});
-canvas.addEventListener('pointerup', event => {
-  if (drag?.id !== event.pointerId) return;
-  aimFromDrag(event);
-  drag = null;
-  fire();
-});
-canvas.addEventListener('lostpointercapture', event => {
-  if (drag?.id === event.pointerId) drag = null;
-});
-const movement = { w: [0, -14], a: [-14, 0], s: [0, 14], d: [14, 0] };
-canvas.addEventListener('keydown', event => {
-  if (drag) return;
-  const direction = movement[event.key.toLowerCase()];
-  if (direction) {
-    event.preventDefault();
-    moveLauncher(launcher.x + direction[0], launcher.y + direction[1]);
-  } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-    event.preventDefault();
-    angle += event.key === 'ArrowLeft' ? -.09 : .09;
-  } else if (event.key === ' ') {
-    event.preventDefault();
-    fire();
-  }
-});
-reset();
+restoreWorld();
+placeCamera();
+resizeCanvas();
+resetTerrain(world);
+updateHud();
+new ResizeObserver(resizeCanvas).observe(canvas);
 requestAnimationFrame(frame);
