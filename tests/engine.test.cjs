@@ -8,8 +8,8 @@ const sandbox = vm.createContext({});
 for (const file of ['skillTree.js', 'buried.js', 'engine.js']) {
   vm.runInContext(readFileSync(join(__dirname, '..', file), 'utf8'), sandbox);
 }
-const { MineWorld, WORLD, CELL_COUNT, TREASURE_COUNT, SKILL_NODES, getComputedStats, MAX_ACTIVE_BALLS, TILE_TYPE, BURIED_COUNTS, VOID_RELICS } = vm.runInContext(
-  '({ MineWorld, WORLD, CELL_COUNT, TREASURE_COUNT, SKILL_NODES, getComputedStats, MAX_ACTIVE_BALLS, TILE_TYPE, BURIED_COUNTS, VOID_RELICS })', sandbox);
+const { MineWorld, WORLD, CELL_COUNT, TREASURE_COUNT, SKILL_NODES, getComputedStats, MAX_AUTO_BALLS, MAX_TOTAL_BALLS, HP_UNITS, TILE_TYPE, BURIED_COUNTS, VOID_RELICS } = vm.runInContext(
+  '({ MineWorld, WORLD, CELL_COUNT, TREASURE_COUNT, SKILL_NODES, getComputedStats, MAX_AUTO_BALLS, MAX_TOTAL_BALLS, HP_UNITS, TILE_TYPE, BURIED_COUNTS, VOID_RELICS })', sandbox);
 
 function emptyField(world) {
   for (const row of world.grid) row.fill(0);
@@ -24,8 +24,7 @@ test('one continuous 600-by-360 world is solid and generates deterministically',
   world.reset(1337);
   assert.equal(CELL_COUNT, 216000);
   assert.equal(world.health.length, CELL_COUNT);
-  assert.ok(world.health.every(value => value >= 1 && value <= 8));
-  assert.ok(world.health.includes(5));
+  assert.ok(world.health.every((value, index) => world.specialType[index] ? value >= 40 && value <= 100 : value === 40));
   assert.equal(world.treasures.size, TREASURE_COUNT + BURIED_COUNTS.vaults);
   const copy = new MineWorld();
   copy.reset(1337);
@@ -51,15 +50,15 @@ test('Pulse reflects, Nova applies one hit per cell, and Phase loses life once p
     emptyField(world);
     const col = 15;
     const row = 11;
-    for (let y = row - 1; y <= row + 1; y++) world.grid[y].fill(2, col, col + 2);
+    for (let y = row - 1; y <= row + 1; y++) world.grid[y].fill(40, col, col + 2);
     world.charge = 30;
     assert.ok(world.fire(mode, { x: col * WORLD.tile - 1, y: (row + .5) * WORLD.tile }, 0));
     const ball = world.balls[0];
     const before = ball.life;
     world.advance(.016);
-    assert.equal(world.grid[row][col], 1);
-    assert.equal(world.grid[row - 1][col], mode === 1 ? 1 : 2);
-    assert.equal(world.grid[row + 1][col + 1], mode === 1 ? 1 : 2);
+    assert.equal(world.grid[row][col], [36, 28, 30][mode]);
+    assert.equal(world.grid[row - 1][col], mode === 1 ? 32 : 40);
+    assert.equal(world.grid[row + 1][col + 1], mode === 1 ? 32 : 40);
     assert.equal(Math.sign(ball.vx), mode === 2 ? 1 : -1);
     assert.ok(Math.abs(ball.life - (before - .016 - (mode === 2 ? .35 : 0))) < .001);
   }
@@ -71,11 +70,11 @@ test('a fast diagonal Phase shot visits both boundary crossings', () => {
   world.charge = 22;
   world.ranks.velocity_coil = 5;
   world.updateStats();
-  world.grid[10][11] = world.grid[11][11] = 2;
+  world.grid[10][11] = world.grid[11][11] = 40;
   world.fire(2, { x: 164, y: 163 }, Math.PI / 4);
   world.advance(.013);
-  assert.equal(world.grid[10][11], 1);
-  assert.equal(world.grid[11][11], 1);
+  assert.equal(world.grid[10][11], 30);
+  assert.equal(world.grid[11][11], 30);
   assert.equal(world.speed, 720);
 });
 
@@ -84,7 +83,7 @@ test('clearing and treasure awards only occur on the final layer', () => {
   const index = [...world.treasures][0];
   const row = Math.floor(index / WORLD.columns);
   const col = index % WORLD.columns;
-  world.grid[row][col] = 2;
+  world.grid[row][col] = 8;
   world.mine(col, row, 0);
   assert.equal(world.charge, 0);
   assert.equal(world.points, 0);
@@ -123,13 +122,13 @@ test('sparse save restores partial tile damage, treasure, charge, and upgrades',
   world.mine(partial % WORLD.columns, Math.floor(partial / WORLD.columns), 0);
   assert.ok(world.buy('velocity_coil'));
   const saved = world.snapshot();
-  assert.equal(saved.damage.length, 6);
+  assert.equal(saved.damage.length, 8);
   const copy = new MineWorld();
   assert.ok(copy.restore(saved));
   assert.deepEqual(copy.health, world.health);
   assert.equal(copy.cleared, 1);
   assert.equal(copy.found, 1);
-  assert.equal(copy.charge, 1);
+  assert.equal(copy.charge, world.charge);
   assert.equal(copy.points, 0);
   assert.ok(Math.abs(copy.speed - 504) < .001);
   assert.equal(copy.restore({ ...saved, damage: saved.damage.subarray(1) }), false);
@@ -211,14 +210,14 @@ test('ricochet charge strips two layers, gold extends life, and only full-sized 
   emptyField(world);
   world.points = 20;
   for (const id of ['velocity_coil', 'superball_alloy', 'ricochet_amplifier', 'perpetual_motion']) assert.ok(world.buy(id));
-  world.grid[20][20] = 4;
+  world.grid[20][20] = 40;
   world.treasures.add(20 * WORLD.columns + 20);
   const ball = world.makeBall(0, { x: 300, y: 300 }, 0);
   for (let count = 0; count < 7; count++) world.bounce(ball);
   assert.equal(ball.charged, true);
   world.impact(ball, 20, 20);
   assert.equal(ball.charged, false);
-  assert.equal(world.grid[20][20], 2);
+  assert.equal(world.grid[20][20], 32);
   assert.equal(ball.life, 20);
   world.balls.push(ball);
   ball.life = .001;
@@ -262,20 +261,20 @@ test('Arsenal upgrades change Nova geometry, Phase corridor and Singularity cool
   world.points = 40;
   for (const id of ['capacitor_efficiency', 'volatile_core', 'volatile_core', 'volatile_core',
     'quantum_tunneling', 'quantum_tunneling', 'quantum_tunneling', 'singularity_reaction']) assert.ok(world.buy(id));
-  for (let row = 15; row <= 25; row++) world.grid[row].fill(5, 15, 26);
+  for (let row = 15; row <= 25; row++) world.grid[row].fill(40, 15, 26);
   const nova = world.makeBall(1, { x: 300, y: 300 }, 0);
   world.impact(nova, 20, 20);
-  assert.equal(world.grid[20][20], 3);
-  assert.equal(world.grid[21][21], 3);
-  assert.equal(world.grid[22][22], 4);
+  assert.equal(world.grid[20][20], 16);
+  assert.equal(world.grid[21][21], 24);
+  assert.equal(world.grid[22][22], 32);
   const phase = world.makeBall(2, { x: 300, y: 300 }, 0);
   world.impact(phase, 19, 20, true);
   assert.equal(phase.reactionAt, .5);
-  assert.equal(world.grid[23][23], 3);
-  assert.equal(world.grid[19][19], 0);
+  assert.equal(world.grid[23][23], 36);
+  assert.equal(world.grid[19][19], 10);
   assert.ok(Math.abs(phase.life - (12 - .35 * .25)) < .001);
   world.impact(phase, 20, 20, true);
-  assert.equal(world.grid[23][23], 3);
+  assert.equal(world.grid[23][23], 36);
 });
 
 test('armored mining, earlier cleanup, and Golden Jackpot shockwaves work in one world', () => {
@@ -289,27 +288,27 @@ test('armored mining, earlier cleanup, and Golden Jackpot shockwaves work in one
     return row > 3 && col > 3 && row < WORLD.rows - 4 && col < WORLD.columns - 4;
   });
   const col = center % WORLD.columns, row = Math.floor(center / WORLD.columns);
-  world.maxHealth[center] = 4;
+  world.maxHealth[center] = 80;
   world.grid[row][col] = 1;
-  world.grid[row + 3][col + 3] = 3;
+  world.grid[row + 3][col + 3] = 6;
   world.mine(col, row, 0);
   assert.equal(world.charge, 3);
   world.advance(.04);
   world.advance(.04);
-  assert.equal(world.grid[row + 3][col + 3], 1);
+  assert.equal(world.grid[row + 3][col + 3], 2);
 });
 
 test('expiry near the active cap admits mini-orbs without exceeding the cap', () => {
   const world = new MineWorld();
   emptyField(world);
   world.ranks.perpetual_motion = 1;
-  for (let i = 0; i < MAX_ACTIVE_BALLS; i++) {
+  for (let i = 0; i < MAX_AUTO_BALLS; i++) {
     const ball = world.makeBall(0, { x: 330, y: 210 }, 0);
     ball.life = .001;
     world.balls.push(ball);
   }
   world.advance(.01);
-  assert.equal(world.balls.length, MAX_ACTIVE_BALLS);
+  assert.equal(world.balls.length, MAX_AUTO_BALLS);
   assert.ok(world.balls.every(ball => ball.mini));
 });
 
@@ -329,7 +328,7 @@ test('buried placement is stable, spaced by depth, and keeps vault and relic sha
     assert.equal(members.length, 9);
     assert.equal(world.goldValue[members[4]], 2);
     assert.equal(members[8] - members[0], 2 * WORLD.columns + 2);
-    assert.ok(members.filter((_, idx) => idx !== 4).every(index => [6, 8].includes(world.health[index])));
+    assert.ok(members.filter((_, idx) => idx !== 4).every(index => world.health[index] >= 70 && world.health[index] <= 100));
   }
   const copy = new MineWorld();
   copy.reset(5039);
@@ -343,13 +342,13 @@ test('capacitors award twenty extra charge and vault cores award two upgrade poi
   const core = world.goldValue.indexOf(2);
   for (const index of [capacitor, core]) {
     const col = index % WORLD.columns, row = Math.floor(index / WORLD.columns);
-    const initialCharge = world.charge;
-    world.mine(col, row, 0, world.health[index] - 1);
-    assert.equal(world.charge, initialCharge);
+    const initialPoints = world.points;
+    world.mine(col, row, 0, (world.health[index] - 1) / HP_UNITS);
+    assert.equal(world.points, initialPoints);
     world.mine(col, row, 0);
     world.mine(col, row, 0);
   }
-  assert.equal(world.charge, 22);
+  assert.equal(world.charge, 27);
   assert.equal(world.points, 2);
   assert.equal(world.found, 1);
 });
@@ -365,23 +364,23 @@ test('volatile mines damage inner and outer rings and chain after 60 ms, even ac
   const second = first + direction * 2;
   world.specialType[second] = TILE_TYPE.VOLATILE_MINE;
   world.health[first] = world.health[second] = 1;
-  world.health[first + direction] = 4;
-  world.health[first + direction * 3] = 4;
+  world.health[first + direction] = 40;
+  world.health[first + direction * 3] = 40;
   world.mine(col, row, 0);
   world.advance(.01);
   assert.deepEqual(events, [0]);
-  assert.equal(world.health[first + direction], 2);
-  assert.equal(world.health[first + direction * 3], 4);
+  assert.equal(world.health[first + direction], 20);
+  assert.equal(world.health[first + direction * 3], 40);
   world.advance(.059);
   assert.deepEqual(events, [0]);
   world.advance(.002);
   assert.deepEqual(events, [0, 1]);
-  assert.equal(world.health[first + direction * 3], 2);
+  assert.equal(world.health[first + direction * 3], 20);
 
   // A genuine generated mine can be restored while its blast is still queued.
   world.reset(44);
   const pending = world.specialType.indexOf(TILE_TYPE.VOLATILE_MINE);
-  world.mine(pending % WORLD.columns, Math.floor(pending / WORLD.columns), 0, 8);
+  world.mine(pending % WORLD.columns, Math.floor(pending / WORLD.columns), 0, 50);
   const snapshot = world.snapshot();
   assert.ok(world.restore(snapshot));
   assert.equal(world.pendingMines.length, 1);
@@ -393,7 +392,7 @@ test('prisms count as cleared, split with opposite angles, and enforce cooldown 
   const world = new MineWorld();
   const index = world.specialType.indexOf(TILE_TYPE.PRISM);
   const col = index % WORLD.columns, row = Math.floor(index / WORLD.columns);
-  world.mine(col, row, 0, 8);
+  world.mine(col, row, 0, 50);
   assert.equal(world.cleared, 1);
   const origin = { x: col * WORLD.tile + 7.5, y: row * WORLD.tile + 7.5 };
   const pulse = world.makeBall(0, origin, 0);
@@ -410,7 +409,7 @@ test('prisms count as cleared, split with opposite angles, and enforce cooldown 
   assert.equal(world.refract(nova, col, row), true);
   world.time = 1;
   assert.equal(world.refract(nova, col, row), false);
-  world.balls.length = MAX_ACTIVE_BALLS;
+  world.balls.length = MAX_AUTO_BALLS;
   world.pendingBalls.length = 0;
   assert.equal(world.refract(world.makeBall(0, origin, 0), col, row), true);
   assert.equal(world.pendingBalls.length, 0);
@@ -423,7 +422,7 @@ test('relic quadrants unlock once, persist, and grant passives across new worlds
     const indices = Array.from(world.relicFor.entries()).filter(([, value]) => value === order).map(([index]) => index);
     assert.equal(indices.length, 4);
     for (const [offset, index] of indices.entries()) {
-      world.mine(index % WORLD.columns, Math.floor(index / WORLD.columns), 0, 8);
+      world.mine(index % WORLD.columns, Math.floor(index / WORLD.columns), 0, 50);
       assert.equal(world.unlockedRelics.has(id), offset === indices.length - 1);
     }
   }
@@ -431,8 +430,9 @@ test('relic quadrants unlock once, persist, and grant passives across new worlds
   world.cleared = 9;
   const ordinary = world.specialType.indexOf(TILE_TYPE.NONE);
   const charge = world.charge;
-  world.mine(ordinary % WORLD.columns, Math.floor(ordinary / WORLD.columns), 0, 8);
-  assert.equal(world.charge, charge + 2);
+  world.damageChargeBuffer = 0;
+  world.mine(ordinary % WORLD.columns, Math.floor(ordinary / WORLD.columns), 0, 50);
+  assert.equal(world.charge, charge + 4);
   uncover('zero_point_shard');
   assert.equal(world.pendingBalls.length, 3);
   const save = world.snapshot();
@@ -451,31 +451,116 @@ test("Architect's Cipher extends both Nova and mine blasts", () => {
   world.unlockedRelics.add('architects_cipher');
   const { tile, columns } = WORLD;
   const nova = world.makeBall(1, { x: 20 * tile, y: 20 * tile }, 0);
-  world.grid[20][20] = world.grid[22][22] = 3;
+  world.grid[20][20] = world.grid[22][22] = 40;
   world.impact(nova, 20, 20);
-  assert.equal(world.grid[22][22], 2);
+  assert.equal(world.grid[22][22], 32);
   world.specialType[30 * columns + 30] = TILE_TYPE.VOLATILE_MINE;
   world.grid[30][30] = 1;
-  world.grid[33][33] = 3;
+  world.grid[33][33] = 40;
   world.mine(30, 30, 0);
   world.advance(.01);
-  assert.equal(world.grid[33][33], 2);
+  assert.equal(world.grid[33][33], 28);
 });
 
 test('pre-Codex saves reserve old Jackpot gold and preserve partial mining and ranks', () => {
   const world = new MineWorld();
   const reserved = world.specialType.indexOf(TILE_TYPE.PRISM);
-  const ordinary = world.health.findIndex((health, index) => health > 1 && !world.specialType[index]);
-  world.mine(ordinary % WORLD.columns, Math.floor(ordinary / WORLD.columns), 0);
+  const previousHealth = world.generate(2);
+  const ordinary = previousHealth.findIndex((health, index) => health > 1 && !world.specialType[index]);
+  const oldRemaining = previousHealth[ordinary] - 1;
+  const packed = ordinary * 8 + oldRemaining;
   world.points = 5;
   world.buy('velocity_coil');
-  const before = world.health[ordinary];
-  const legacy = { ...world.snapshot(), version: 2, extraTreasures: [reserved], jackpotPlanted: true };
+  const legacy = { ...world.snapshot(), version: 2, extraTreasures: [reserved], jackpotPlanted: true,
+    damage: Uint8Array.of(packed & 255, (packed >>> 8) & 255, packed >>> 16) };
   assert.ok(world.restore(legacy));
-  assert.equal(world.health[ordinary], before);
+  assert.equal(world.health[ordinary], Math.round(oldRemaining * 40 / previousHealth[ordinary]));
   assert.equal(world.specialType[reserved], TILE_TYPE.GOLD);
   assert.equal(world.ranks.velocity_coil, 1);
   const types = world.specialType.slice();
   assert.ok(world.restore(world.snapshot()));
   assert.deepEqual(world.specialType, types);
+});
+
+test('Tachyon deals half-point impacts and actual damage alone generates charge', () => {
+  const world = new MineWorld();
+  emptyField(world);
+  world.grid[8][8] = 40;
+  const tachyon = world.makeBall(3, { x: 120, y: 120 }, 0);
+  assert.equal(tachyon.vx, 1440);
+  for (let hit = 0; hit < 19; hit++) {
+    tachyon.contact = -1;
+    world.impact(tachyon, 8, 8);
+  }
+  assert.equal(world.grid[8][8], 21);
+  assert.equal(world.charge, 0);
+  tachyon.contact = -1;
+  world.impact(tachyon, 8, 8);
+  assert.equal(world.charge, 1);
+  world.mine(8, 8, 1, 100);
+  assert.equal(world.charge, 3);
+  assert.equal(world.damageChargeBuffer, 0);
+});
+
+test('Ricochet doubles direct damage while an overflow bonus adds one HP', () => {
+  const world = new MineWorld();
+  emptyField(world);
+  for (const [mode, damage] of [[0, 2], [1, 6], [2, 5], [3, .5]]) {
+    const ball = world.makeBall(mode, { x: 120, y: 120 }, 0);
+    ball.charged = true;
+    ball.bonusDamage = 1;
+    world.grid[8][8] = 40;
+    world.impact(ball, 8, 8);
+    assert.equal(world.grid[8][8], 40 - (damage * 2 + 1) * HP_UNITS);
+    assert.equal(ball.bonusDamage, 0);
+  }
+});
+
+test('automatic overflow grants damage and player fire evicts the shortest-lived Pulse', () => {
+  const world = new MineWorld();
+  emptyField(world);
+  const origin = { x: 120, y: 120 };
+  for (let i = 0; i < MAX_AUTO_BALLS; i++) world.balls.push(world.makeBall(0, origin, 0));
+  const source = world.balls[0];
+  assert.equal(world.queuePulse(origin, 0, false, source), false);
+  assert.equal(world.pendingBalls.length, 0);
+  assert.equal(source.bonusDamage, 1);
+  for (let i = MAX_AUTO_BALLS; i < MAX_TOTAL_BALLS; i++) world.balls.push(world.makeBall(0, origin, 0));
+  const shortest = world.balls[120];
+  shortest.life = .2;
+  assert.ok(world.fire(3, origin, 0));
+  assert.equal(world.balls.length, 280);
+  assert.ok(!world.balls.includes(shortest));
+  assert.equal(world.balls.at(-1).mode, 3);
+  assert.equal(world.balls.at(-1).playerSpecial, true);
+});
+
+test('an arena full of player specials still accepts a paid shot', () => {
+  const world = new MineWorld();
+  emptyField(world);
+  const origin = { x: 120, y: 120 };
+  for (let i = 0; i < MAX_TOTAL_BALLS; i++) {
+    const ball = world.makeBall(2, origin, 0);
+    ball.playerSpecial = true;
+    world.balls.push(ball);
+  }
+  const shortest = world.balls[47];
+  shortest.life = .2;
+  world.charge = 12;
+  assert.ok(world.fire(1, origin, 0));
+  assert.equal(world.balls.length, MAX_TOTAL_BALLS);
+  assert.ok(!world.balls.includes(shortest));
+  assert.equal(world.balls.at(-1).mode, 1);
+});
+
+test('the near-axis edge collision stays within the arena and terminates', () => {
+  const world = new MineWorld();
+  emptyField(world);
+  world.grid[8][599] = 40;
+  const ball = world.makeBall(0, { x: 8998, y: 120 - 2 ** -46 }, 0);
+  ball.vy = .75 * 2 ** -46 / .01;
+  world.stepBall(ball, .01);
+  assert.ok(ball.x < WORLD.width);
+  world.stepBall(ball, .01);
+  assert.ok(ball.vx < 0 && ball.x < WORLD.width);
 });

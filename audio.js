@@ -66,7 +66,7 @@ class MineAudio {
       });
     } else if (event === 'hit' && data.mode !== 1 && now - this.lastClick > .038) {
       this.lastClick = now;
-      const pitch = 560 - data.health * 58;
+      const pitch = 360 + 200 * (1 - data.health / Math.max(1, data.maxHealth));
       this.tone(pitch, pitch * .69, .045, .065, 'triangle');
     } else if (event === 'nova' && now - this.lastNova > .09) {
       this.lastNova = now;

@@ -2,7 +2,7 @@
 
 ![A luminous cyan ball ricochets through charcoal voxels and exposes neon crystals.](assets/void-key-art.webp)
 
-An endless arcade game about firing neon balls into solid black fields. Peel away pixel layers, reveal a charcoal-gray pattern, and find hidden treasure. The continuous world is 600 × 360 tiles, with 216,000 pixels to clear.
+An endless arcade game about firing neon balls into solid black fields. Peel away pixel layers, reveal neon artwork, and find hidden treasure. The continuous world is 600 × 360 tiles, with 216,000 pixels to clear.
 
 ## Play locally
 
@@ -16,7 +16,7 @@ Open [index.html](index.html) in a modern desktop or mobile browser. Scripts, fo
 | Press, drag, and release | Aim in any direction from the initial press point |
 | Hold left click or Space | Fire repeatedly at the current fire rate |
 | WASD and left/right arrows | Move the launch point and rotate the aim |
-| 1, 2, 3 | Select Pulse, Nova, or Phase |
+| 1, 2, 3, 4 | Select Pulse, Nova, Phase, or Tachyon |
 | Q, E, or right-click | Cycle through affordable shots |
 | C | Open or close the Void Codex |
 | Tab | Open or close the skill tree. Use arrow keys to navigate it and Enter to activate a button. |
@@ -25,32 +25,33 @@ Open [index.html](index.html) in a modern desktop or mobile browser. Scripts, fo
 
 ## Mining and progression
 
-- A cleared tile reveals its final shade of gray and earns one charge. Tiles near the center are easier to mine. Tougher tiles and armored vaults appear farther out.
-- The world holds 300 treasures. A treasure awards one point, which you can spend on speed, fire rate, or lifespan. The next level costs its level number in points. Each upgrade caps at level 12.
+- Standard tiles have 20 HP and shift from black through indigo and violet toward cyan as they take damage. Each 10 HP of actual damage earns one charge. Each cleared tile earns another charge and reveals the underlying artwork.
+- The world starts with 300 regular treasures and 33 double-value vault cores. Spend treasure points in the skill tree.
 - Balls begin at 450 px/s with a 12-second lifespan and two shots per second. Kinetic improves speed, lifespan, and bounces. Ballistics adds spread, stray projectiles, and faster sustained fire. Arsenal upgrades Nova and Phase. Excavation improves charge, treasure detection, and late-game homing.
 - At 98% cleared, wall bounces gently steer balls toward the remaining tiles. The game saves tile damage, treasure progress, charge, skill ranks, and camera position in the current browser. Restarting after mining asks before replacing the saved world.
 
 | Shot | Cost | Effect |
 | --- | --- | --- |
-| Pulse | Free | Ricochets and strips one layer per impact |
-| Nova | 12 charge | Strips one layer from the struck tile and its eight neighbors |
-| Phase | 22 charge | Passes through solid tiles and loses 0.35 seconds of life per tile hit |
+| Pulse | Free | Ricochets for 2 HP per impact |
+| Nova | 12 charge | Deals 6 HP to the struck tile and 4 HP to each neighbor |
+| Phase | 22 charge | Pierces for 5 HP per tile and loses 0.35 seconds of life per hit |
+| Tachyon | Free | Ricochets at 3.2× Pulse speed, dealing 0.5 HP per hit |
 
 ## Skill tree and saves
 
 Only skills with their prerequisites unlocked can be ranked up. The overlay pauses the world while open. The inspector shows the current effect, the next rank, and the point cost.
 
-Deep Void Battery awards one extra charge per rank on tiles with at least four starting layers. Golden Jackpot adds up to 100 treasures once per world. The added treasures stay in the world after a respec. Their shockwave requires the skill to be active. Saves from the previous upgrade system refund the old ranks as upgrade points.
+Deep Void Battery awards one extra charge per rank on tiles starting above 20 HP. Golden Jackpot adds up to 100 treasures once per world. The added treasures stay in the world after a respec. Their shockwave requires the skill to be active. Saves from the previous upgrade system refund the old ranks as upgrade points.
 
 ## Buried elements and the Void Codex
 
 - **Charge Capacitors** hold 20 extra charge. Cyan cracks mark tiles nearing exposure.
 - **Volatile Mines** blast a 5 × 5 area. Nearby mines cleared by the blast detonate 60 ms later.
-- **Prisms** stay on the surface after clearing. They split Pulse balls at opposing 30° angles with a short cooldown. Harmonic Core also lets Nova balls split once. The simulation supports up to 450 active balls.
-- **Encrypted Vaults** have eight six- or eight-layer walls around a core worth two upgrade points.
+- **Prisms** stay on the surface after clearing. They split Pulse balls at opposing 30° angles with a short cooldown. Harmonic Core also lets Nova balls split once. Automatic spawns stop at 200 total active and queued balls. At that limit, a spawn grants an existing ball +1 HP damage on its next hit. Player shots can use up to 280 slots. At 280, the shot replaces the shortest-lived Pulse first, then another automatic ball or the shortest-lived player special if needed.
+- **Encrypted Vaults** have eight walls with 35–50 HP around a core worth two upgrade points.
 - **Void Relics** occupy five 2 × 2 clusters at increasing distances from the center. Clear all four quadrants to unlock a passive ability. The Codex shows each discovery and gives hints for the ones still buried.
 
-Relic discoveries persist across restarts. Older saves keep their tile damage, treasure, and skills when the new elements are added.
+Relic discoveries persist across restarts. Older saves preserve cleared tiles, treasure, and skills. Partially mined tiles keep approximately the same percentage of damage when health is converted to half-HP units.
 
 ## Build and verify
 

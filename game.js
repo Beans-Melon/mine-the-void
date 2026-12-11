@@ -24,7 +24,15 @@ const pointers = new Map();
 const sparks = [];
 const rings = [];
 const chargeLabels = [];
-const layerShades = [0, 17, 27, 37, 47];
+const damagePalette = Array.from({ length: 101 }, (_, index) => {
+  const stops = [[0, 0, 0], [20, 12, 46], [59, 24, 102], [26, 92, 112]];
+  const position = index * (stops.length - 1) / 100;
+  const segment = Math.min(Math.floor(position), stops.length - 2);
+  const ratio = position - segment;
+  return stops[segment].map((channel, i) =>
+    Math.round(channel + (stops[segment + 1][i] - channel) * ratio))
+    .reduce((color, channel) => (color << 8) | channel, 0);
+});
 const SAVE_KEY = 'mine-the-void-world-600x360';
 let saveTimer = 0;
 let saveDirty = false;
@@ -36,6 +44,7 @@ let gesture = null;
 let hover = null;
 let keyboardFireSince = null;
 let dirtyHud = true;
+let lastHudCharge = 0;
 let noticeUntil = 0;
 let aspectScale = 1;
 
@@ -45,19 +54,19 @@ function showNotice(message, duration = 1.4, relic = false) {
   noticeUntil = world.time + duration;
 }
 
-function tileShade(state, index) {
+function writeTerrainPixel(state, index) {
   const health = state.health[index];
-  return health ? layerShades[state.maxHealth[index] - health] : state.shades[index];
+  const color = health ? damagePalette[Math.round(100 * (1 - health / state.maxHealth[index]))]
+    : state.specialType[index] === TILE_TYPE.PRISM ? 0x185f50 : state.tileColors[index];
+  const offset = index * 4;
+  terrainImage.data[offset] = (color >>> 16) & 255;
+  terrainImage.data[offset + 1] = (color >>> 8) & 255;
+  terrainImage.data[offset + 2] = color & 255;
+  terrainImage.data[offset + 3] = 255;
 }
 
 function paintTile(state, col, row) {
-  const index = row * columns + col;
-  const pixel = index * 4;
-  const shade = tileShade(state, index);
-  const prism = !state.health[index] && state.specialType[index] === TILE_TYPE.PRISM;
-  terrainImage.data[pixel] = prism ? 24 : shade;
-  terrainImage.data[pixel + 1] = prism ? 95 : shade;
-  terrainImage.data[pixel + 2] = prism ? 80 : shade;
+  writeTerrainPixel(state, row * columns + col);
   tileLeft = Math.min(tileLeft, col);
   tileTop = Math.min(tileTop, row);
   tileRight = Math.max(tileRight, col);
@@ -73,15 +82,7 @@ function flushTerrain() {
 }
 
 function resetTerrain(state) {
-  for (let index = 0; index < CELL_COUNT; index++) {
-    const pixel = index * 4;
-    const shade = tileShade(state, index);
-    const prism = !state.health[index] && state.specialType[index] === TILE_TYPE.PRISM;
-    terrainImage.data[pixel] = prism ? 24 : shade;
-    terrainImage.data[pixel + 1] = prism ? 95 : shade;
-    terrainImage.data[pixel + 2] = prism ? 80 : shade;
-    terrainImage.data[pixel + 3] = 255;
-  }
+  for (let index = 0; index < CELL_COUNT; index++) writeTerrainPixel(state, index);
   tileLeft = tileTop = 0;
   tileRight = columns - 1;
   tileBottom = rows - 1;
@@ -118,8 +119,8 @@ function restoreWorld() {
     const raw = localStorage.getItem(SAVE_KEY);
     if (!raw) return;
     const state = JSON.parse(raw);
-    if (typeof state.damage !== 'string' || state.damage.length > CELL_COUNT * 4) return;
-    const legacy = state.version < 3;
+    if (typeof state.damage !== 'string' || state.damage.length > Math.ceil(CELL_COUNT * 4 / 3) * 4) return;
+    const legacy = state.version < SAVE_VERSION;
     state.damage = Uint8Array.from(atob(state.damage), character => character.charCodeAt(0));
     if (!world.restore(state)) return;
     hasProgress = state.damage.length > 0 || Object.values(world.ranks).some(Boolean);
@@ -170,7 +171,7 @@ function burst(x, y, color, count = 3) {
 }
 
 function gameEvent(event, data) {
-  if ((event === 'hit' && !data.health) || event === 'world' ||
+  if ((event === 'hit' && (!data.health || world.charge !== lastHudCharge)) || event === 'world' ||
       event === 'upgrade' || event === 'respec' || event === 'shot') dirtyHud = true;
   const visible = !data || !Number.isInteger(data.col) || isVisible((data.col + .5) * tile, (data.row + .5) * tile, 20);
   if (visible || data?.treasure || event === 'relic' || event === 'mine-blast') audio.play(event, data, world.found);
@@ -246,6 +247,7 @@ function updateHud() {
   ui['pixel-count'].textContent = number.format(world.cleared) + ' / ' + number.format(CELL_COUNT);
   ui['treasure-count'].textContent = world.found + '/' + world.treasures.size;
   ui.charge.textContent = number.format(world.charge);
+  lastHudCharge = world.charge;
   ui.points.textContent = number.format(world.points);
   ui.points.classList.toggle('ready', world.points > 0);
   shotButtons.forEach((button, index) => {
@@ -412,7 +414,7 @@ function drawGrid() {
 
 function drawBuriedDetails(right, bottom) {
   const ctx = context;
-  const goldHint = world.unlockedRelics.has('obsidian_lens') ? 3 : 2;
+  const goldHint = (world.unlockedRelics.has('obsidian_lens') ? 9 : 8) * HP_UNITS;
   const pulse = .65 + Math.sin(world.time * 5) * .2;
   const firstRow = Math.floor(camera.y / tile);
   const firstCol = Math.floor(camera.x / tile);
@@ -426,7 +428,7 @@ function drawBuriedDetails(right, bottom) {
       const health = world.health[index];
       const active = type === TILE_TYPE.PRISM && !health;
       const facet = type === TILE_TYPE.VAULT_WALL && health > 0 && health < world.maxHealth[index];
-      if (!active && !facet && (!health || health > (type === TILE_TYPE.GOLD ? goldHint : 2) ||
+      if (!active && !facet && (!health || health > (type === TILE_TYPE.GOLD ? goldHint : 8 * HP_UNITS) ||
           health === world.maxHealth[index])) continue;
       const x = col * tile;
       const y = row * tile;
@@ -686,7 +688,7 @@ document.addEventListener('keydown', event => {
     return;
   }
   if (skillMenu.open) return;
-  if (['1', '2', '3'].includes(key)) {
+  if (['1', '2', '3', '4'].includes(key)) {
     setMode(Number(key) - 1, true);
   } else if (key === 'q' || key === 'e') {
     if (!event.repeat) cycleMode(key === 'q' ? -1 : 1);
