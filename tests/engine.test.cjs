@@ -615,3 +615,41 @@ test('a save with ranks below the new threshold keeps the effects and must meet 
   assert.ok(w.buy('superball_alloy', true));
   assert.equal(w.lifespan, 30);
 });
+
+test('turrets launch Pulse balls without player input, rotate, and wait at the automatic cap', () => {
+  const world = new MineWorld();
+  assert.equal(world.toggleTurret(-1), 'invalid');
+  assert.equal(world.toggleTurret(100), 'placed');
+  world.advance(.016);
+  assert.equal(world.balls.length, 1);
+  assert.equal(world.balls[0].mode, 0);
+  const first = [world.balls[0].vx, world.balls[0].vy];
+  world.advance(.49);
+  assert.equal(world.balls.length, 1);
+  world.advance(.02);
+  assert.equal(world.balls.length, 2);
+  assert.ok(world.balls[1].vx !== first[0] || world.balls[1].vy !== first[1]);
+  world.balls = Array.from({length: MAX_AUTO_BALLS}, () => world.makeBall(0, {x:100,y:100}, 0));
+  world.time += 1;
+  world.fireTurrets();
+  assert.equal(world.pendingBalls.length, 0);
+  assert.ok(world.balls.every(ball => ball.bonusDamage === 0));
+  assert.equal(world.toggleTurret(100), 'removed');
+});
+
+test('turrets respect placement limits and survive saves, while older saves start without them', () => {
+  const world = new MineWorld();
+  for(let tile = 0; tile < 8; tile++) assert.equal(world.toggleTurret(tile), 'placed');
+  assert.equal(world.toggleTurret(8), 'limit');
+  const saved = world.snapshot();
+  assert.equal(world.restore({...saved, turrets: [0, 0]}), false);
+  assert.ok(world.restore(saved));
+  assert.equal(world.turrets.size, 8);
+  assert.equal(world.toggleTurret(0), 'removed');
+  assert.equal(world.toggleTurret(8), 'placed');
+  assert.ok(world.restore({...saved, version: 6}));
+  assert.equal(world.turrets.size, 0);
+  assert.equal(world.toggleTurret(5), 'placed');
+  world.reset();
+  assert.equal(world.turrets.size, 0);
+});

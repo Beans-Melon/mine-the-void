@@ -247,3 +247,6 @@ kbd { font-size: .75em; color: var(--accent, var(--color-primary)); margin-right
   .skill-map { height: min(42dvh, 480px); min-height: 190px; }
   .skill-purchase-bar button { min-height: 42px; }
 }
+
+#toggle-turrets[aria-pressed="true"] { color: #2ee59d; border-color: #2ee59d; }
+#field.turret-placement { cursor: cell; }

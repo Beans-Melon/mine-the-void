@@ -18,6 +18,8 @@ const ui = Object.fromEntries(['cleared', 'percent', 'pixel-count', 'treasure-co
   'charge', 'points', 'notice', 'save-status'].map(id => [id, document.getElementById(id)]));
 const shotButtons = [...document.querySelectorAll('[data-mode]')];
 const audio = new MineAudio();
+const turretButton = document.querySelector('#toggle-turrets');
+let turretMode = false;
 const camera = { x: 0, y: 0, zoom: 1.35, offset: 0, focusX: start.x, focusY: start.y };
 const origin = { ...start };
 const pointers = new Map();
@@ -115,7 +117,7 @@ function saveWorld() {
 
 function applySavedState(state) {
   if (!state || !world.restore(state)) return false;
-  hasProgress = state.damage.length > 0 || world.unlockedRelics.size > 0 ||
+  hasProgress = world.turrets.size > 0 || state.damage.length > 0 || world.unlockedRelics.size > 0 ||
     Object.values(world.ranks).some(Boolean);
   if (Array.isArray(state.view) && state.view.length === 3 && state.view.every(Number.isFinite)) {
     camera.focusX = clamp(state.view[0], 0, worldWidth);
@@ -260,7 +262,11 @@ function gameEvent(event, data) {
       }
     }
   }
-  if (event === 'hit' || event === 'upgrade' || event === 'respec' || event === 'shot' || event === 'mine-blast' || event === 'relic') scheduleSave();
+  if (event === 'turret') {
+    hasProgress = true;
+    dirtyHud = true;
+  }
+  if (event === 'hit' || event === 'upgrade' || event === 'respec' || event === 'shot' || event === 'mine-blast' || event === 'relic' || event === 'turret') scheduleSave();
 }
 
 const world = new MineWorld();
@@ -292,6 +298,7 @@ function updateHud() {
   ui.charge.textContent = number.format(world.charge);
   lastHudCharge = world.charge;
   ui.points.textContent = number.format(world.points);
+  turretButton.textContent = 'Turrets ' + world.turrets.size + '/' + MAX_TURRETS;
   ui.points.classList.toggle('ready', world.points > 0);
   shotButtons.forEach((button, index) => {
     const cost = world.shotCost(index);
@@ -588,6 +595,27 @@ function draw() {
   if (crowded) drawCrowdedTrails(visibleBalls, pulseOpacity);
   for (const ball of visibleBalls) drawBall(ball, pulseOpacity, crowded);
 
+  ctx.globalAlpha = 1;
+  const marker = 7 / camera.zoom;
+  ctx.lineWidth = 1.5 / camera.zoom;
+  ctx.strokeStyle = '#2EE59D';
+  ctx.fillStyle = '#061c19';
+  for (const turret of world.turrets.values()) {
+    if (!isVisible(turret.x, turret.y, marker * 2)) continue;
+    ctx.beginPath();
+    ctx.arc(turret.x, turret.y, marker, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(turret.x, turret.y);
+    ctx.lineTo(turret.x + Math.cos(turret.angle) * marker * 1.7, turret.y + Math.sin(turret.angle) * marker * 1.7);
+    ctx.stroke();
+  }
+  if (turretMode) {
+    ctx.strokeRect(origin.x - marker, origin.y - marker, marker * 2, marker * 2);
+    return;
+  }
+
   const color = SHOTS[mode].color;
   for (let i = 1; i <= 14; i++) {
     ctx.globalAlpha = 1 - i / 15;
@@ -636,12 +664,39 @@ function cancelInput() {
   keyboardFireSince = null;
 }
 
+function toggleTurretMode() {
+  cancelInput();
+  turretMode = !turretMode;
+  turretButton.setAttribute('aria-pressed', String(turretMode));
+  canvas.classList.toggle('turret-placement', turretMode);
+  if (turretMode) showNotice('Tap to place · Tap a turret to remove · Drag to pan', 3);
+}
+
+function placeOrRemoveTurret(position) {
+  let index = Math.floor(position.y / tile) * columns + Math.floor(position.x / tile);
+  let closest = (9 / camera.zoom) ** 2;
+  for (const [id, turret] of world.turrets) {
+    const d = (turret.x - position.x) ** 2 + (turret.y - position.y) ** 2;
+    if (d < closest) {
+      closest = d;
+      index = id;
+    }
+  }
+  const result = world.toggleTurret(index);
+  if (result === 'limit') showNotice('All 8 turrets are placed. Tap one to remove it.');
+  else if (result === 'complete') showNotice('The map is already cleared.');
+  else if (result === 'placed') showNotice('Turret placed');
+  else if (result === 'removed') showNotice('Turret removed');
+}
+
+turretButton.addEventListener('click', toggleTurretMode);
+
 canvas.addEventListener('pointerdown', event => {
   if (event.button !== 0 && event.button !== 1) return;
   if (gesture && event.pointerType !== 'touch') return;
   event.preventDefault();
   canvas.focus({ preventScroll: true });
-  audio.unlock();
+  if (!turretMode) audio.unlock();
   const point = screenPoint(event);
   hover = null;
   pointers.set(event.pointerId, point);
@@ -649,9 +704,9 @@ canvas.addEventListener('pointerdown', event => {
   if (pointers.size === 2) {
     gesture = { type: 'pinch' };
   } else if (pointers.size === 1) {
-    const type = event.shiftKey || event.button === 1 ? 'pan' : 'shot';
+    const type = event.shiftKey || event.button === 1 ? 'pan' : turretMode ? 'turret' : 'shot';
     gesture = { id: event.pointerId, type, point, since: world.time, aiming: false, fired: false };
-    if (type === 'shot') Object.assign(origin, toWorld(point));
+    if (type === 'shot' || type === 'turret') Object.assign(origin, toWorld(point));
   }
 });
 
@@ -674,6 +729,9 @@ canvas.addEventListener('pointermove', event => {
     const anchor = toWorld(previousCenter);
     setZoom(camera.zoom * distance(point, other) / Math.max(1, distance(previousPoint, other)), anchor);
     pan(center.x - previousCenter.x, center.y - previousCenter.y);
+  } else if (gesture.id === event.pointerId && gesture.type === 'turret' && distance(point, gesture.point) > 7) {
+    gesture.type = 'pan';
+    pan(point.x - gesture.point.x, point.y - gesture.point.y);
   } else if (gesture.id === event.pointerId && gesture.type === 'pan') {
     pan(point.x - previousPoint.x, point.y - previousPoint.y);
   } else if (gesture.id === event.pointerId && gesture.type === 'shot') {
@@ -689,6 +747,9 @@ function endPointer(event, fire) {
     return;
   }
   if (gesture.id !== event.pointerId) return;
+  if (fire && gesture.type === 'turret' && distance(screenPoint(event), gesture.point) <= 7) {
+    placeOrRemoveTurret(toWorld(screenPoint(event)));
+  }
   if (fire && gesture.type === 'shot') {
     const point = screenPoint(event);
     if (distance(point, gesture.point) > 7) {
@@ -731,6 +792,11 @@ document.addEventListener('keydown', event => {
     return;
   }
   if (skillMenu.open) return;
+  if (key === 't' || (key === 'escape' && turretMode)) {
+    event.preventDefault();
+    if (!event.repeat) toggleTurretMode();
+    return;
+  }
   if (['1', '2', '3', '4'].includes(key)) {
     setMode(Number(key) - 1, true);
   } else if (key === 'q' || key === 'e') {
@@ -738,6 +804,10 @@ document.addEventListener('keydown', event => {
   } else if (event.target === canvas || event.target === document.body) {
     if (key === ' ') {
       event.preventDefault();
+      if (turretMode) {
+        if (!event.repeat) placeOrRemoveTurret(origin);
+        return;
+      }
       if (keyboardFireSince === null) {
         audio.unlock();
         keyboardFireSince = world.time;

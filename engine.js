@@ -6,7 +6,10 @@ const MAX_AUTO_BALLS = 200;
 const MAX_TOTAL_BALLS = 280;
 const STANDARD_HP = 20;
 const HP_UNITS = 2;
-const SAVE_VERSION = 6;
+const SAVE_VERSION = 7;
+const MAX_TURRETS = 8;
+const TURRET_INTERVAL = .5;
+const TURRET_SWEEP = Math.PI * (3 - Math.sqrt(5));
 const AUTO_MODES = [0, 1, 3];
 const NEIGHBORS = [[1, 0], [0, 1], [-1, 0], [0, -1], [1, 1], [-1, 1], [-1, -1], [1, -1]];
 const TREASURE_COUNT = 300;
@@ -92,6 +95,7 @@ class MineWorld {
     this.openingUsed = false;
     this.stats = computeSkillModifiers(this.ranks);
     this.extraTreasures = [];
+    this.turrets = new Map();
     this.legacyGold = [];
     this.relicsAtStart = new Set(this.unlockedRelics);
     this.jackpotPlanted = false;
@@ -205,7 +209,7 @@ class MineWorld {
       unlockedRelics: [...this.unlockedRelics], relicsAtStart: [...this.relicsAtStart],
       legacyGold: [...this.legacyGold], pendingMines: this.pendingMines.map(mine =>
         ({ index: mine.index, depth: mine.depth, delay: Math.max(0, mine.at - this.time) })),
-      damage: new Uint8Array(damage) };
+      turrets: [...this.turrets.keys()], damage: new Uint8Array(damage) };
   }
 
   restore(data) {
@@ -215,11 +219,15 @@ class MineWorld {
     const mask = (1 << shift) - 1;
     const packedAt = offset => data.damage[offset] + data.damage[offset + 1] * 256 +
       data.damage[offset + 2] * 65536 + (deep ? data.damage[offset + 3] * 16777216 : 0);
-    if (![1, 2, 3, 4, 5, SAVE_VERSION].includes(data?.version) || !Number.isInteger(data.seed) || data.seed < 0 || data.seed > 0xffffffff ||
+    if (![1, 2, 3, 4, 5, 6, SAVE_VERSION].includes(data?.version) || !Number.isInteger(data.seed) || data.seed < 0 || data.seed > 0xffffffff ||
         ![data.charge, data.points].every(value => Number.isSafeInteger(value) && value >= 0) ||
         !(data.damage instanceof Uint8Array) || data.damage.length % stride !== 0 ||
         data.damage.length > CELL_COUNT * stride || (deep && (!Number.isInteger(data.damageChargeBuffer) ||
           data.damageChargeBuffer < 0 || data.damageChargeBuffer >= 10 * HP_UNITS))) return false;
+
+    if (data.version === SAVE_VERSION && (!Array.isArray(data.turrets) || data.turrets.length > MAX_TURRETS ||
+        data.turrets.some(index => !Number.isInteger(index) || index < 0 || index >= CELL_COUNT) ||
+        new Set(data.turrets).size !== data.turrets.length)) return false;
 
     const legacy = data.version === 1;
     if (legacy && (!data.levels || !['speed', 'rate', 'life'].every(type =>
@@ -298,6 +306,8 @@ class MineWorld {
     this.openingUsed = data.version >= 5 ? data.openingUsed : this.cleared > 0;
     this.stats = computeSkillModifiers(this.ranks);
     this.clearTransient();
+    this.turrets = new Map((data.turrets && data.version === SAVE_VERSION ? data.turrets : [])
+      .map(index => [index, this.createTurret(index)]));
     if (current) {
       for (const mine of data.pendingMines) {
         if (!this.health[mine.index] && this.specialType[mine.index] === TILE_TYPE.VOLATILE_MINE) {
@@ -398,6 +408,40 @@ class MineWorld {
 
   queuePulse(origin, angle, mini = false, source = null) {
     return this.queueAutoBall(source, () => this.makeBall(0, origin, angle, mini));
+  }
+
+  createTurret(index) {
+    return {
+      x: (index % WORLD.columns + .5) * WORLD.tile,
+      y: (Math.floor(index / WORLD.columns) + .5) * WORLD.tile,
+      angle: index * TURRET_SWEEP % (Math.PI * 2),
+      nextShot: this.time,
+    };
+  }
+
+  toggleTurret(index) {
+    if (!Number.isInteger(index) || index < 0 || index >= CELL_COUNT) return 'invalid';
+    if (this.turrets.delete(index)) {
+      this.onEvent('turret');
+      return 'removed';
+    }
+    if (this.cleared === CELL_COUNT) return 'complete';
+    if (this.turrets.size >= MAX_TURRETS) return 'limit';
+    this.turrets.set(index, this.createTurret(index));
+    this.onEvent('turret');
+    return 'placed';
+  }
+
+  fireTurrets() {
+    if (this.cleared === CELL_COUNT) return;
+    for (const turret of this.turrets.values()) {
+      if (turret.nextShot > this.time) continue;
+      turret.nextShot = this.time + TURRET_INTERVAL;
+      // Persistent placements wait at the cap instead of banking overflow damage.
+      if (this.balls.length + this.pendingBalls.length >= MAX_AUTO_BALLS) continue;
+      this.queuePulse(turret, turret.angle);
+      turret.angle = (turret.angle + TURRET_SWEEP) % (Math.PI * 2);
+    }
   }
 
   makeShotRoom() {
@@ -823,6 +867,7 @@ class MineWorld {
       return;
     }
     this.runAutoSkills(dt);
+    this.fireTurrets();
     for (const [index, zone] of this.novaZones) {
       if (zone.until <= this.time) this.novaZones.delete(index);
     }
