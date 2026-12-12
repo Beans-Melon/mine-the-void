@@ -2,13 +2,13 @@
 
 **[▶ Play in your browser](https://mine-the-void.vlmilan24.workers.dev/play.html)** · [Official website](https://mine-the-void.vlmilan24.workers.dev/) · [Controls](https://mine-the-void.vlmilan24.workers.dev/#controls)
 
-An arcade mining game by **CodeLineCore**. Fire from anywhere in a solid black world. Carve a tunnel, bank a shot into buried gold, and put turrets to work in the pockets you open.
+An arcade mining game by **CodeLineCore**. Choose your first tile anywhere. After that, launch and place turrets only on cleared tiles. Carve a tunnel, bank a shot into buried gold, and put turrets to work in the pockets you open.
 
 [![A cyan ball ricochets through dark voxels and exposes neon crystals.](assets/void-key-art.webp)](https://mine-the-void.vlmilan24.workers.dev/play.html)
 
 ## Your first run
 
-1. **Start with Pulse.** Tap to fire, drag to aim, or hold to keep shooting. Pulse and Tachyon earn Charge as they mine.
+1. **Start with Pulse.** Tap to fire, drag to aim, or hold to keep shooting. Pulse earns one Charge per ordinary tile it breaks. Tachyon costs 5 Charge per shot.
 2. **Spend Charge where it counts.** Use Nova against a dense pocket or Phase to cut a route through solid rock.
 3. **Place your first turret.** Choose Turrets, then tap the map. Tap the turret again to remove it. Your second slot unlocks at 500 cleared tiles.
 4. **Spend gold in the Skill Web.** Pick a skill and check the lower-tier requirements. Reset Void refunds your points so you can try another build.
