@@ -1,56 +1,50 @@
 # Mine the Void
 
-![A luminous cyan ball ricochets through charcoal voxels and exposes neon crystals.](assets/void-key-art.webp)
+**[▶ Play in your browser](https://mine-the-void.vlmilan24.workers.dev/play.html)** · [Official website](https://mine-the-void.vlmilan24.workers.dev/) · [Controls](https://mine-the-void.vlmilan24.workers.dev/#controls)
 
-An endless arcade game about firing neon balls into solid black fields. Peel away pixel layers, reveal a charcoal-gray pattern, and find hidden treasure. The continuous world is 600 × 360 tiles, with 216,000 pixels to clear.
+An arcade mining game by **CodeLineCore**. Fire from anywhere in a solid black world. Carve a tunnel, bank a shot into buried gold, and put turrets to work in the pockets you open.
 
-## Play locally
+[![A cyan ball ricochets through dark voxels and exposes neon crystals.](assets/void-key-art.webp)](https://mine-the-void.vlmilan24.workers.dev/play.html)
 
-Open [index.html](index.html) in a modern desktop or mobile browser. Scripts, fonts, and artwork are bundled locally. The game uses Canvas 2D and procedural Web Audio with no server, installation, or network connection required.
+## Your first run
 
-## Controls
+1. **Start with Pulse.** Tap to fire, drag to aim, or hold to keep shooting. Pulse and Tachyon earn Charge as they mine.
+2. **Spend Charge where it counts.** Use Nova against a dense pocket or Phase to cut a route through solid rock.
+3. **Place your first turret.** Choose Turrets, then tap the map. Tap the turret again to remove it. Your second slot unlocks at 500 cleared tiles.
+4. **Spend gold in the Skill Web.** Pick a skill and check the lower-tier requirements. Reset Void refunds your points so you can try another build.
+
+[![Pulse banks off walls, Nova blasts pockets, Phase cuts tunnels, and Tachyon skims tight corners.](https://mine-the-void.vlmilan24.workers.dev/assets/shot-guide.png)](https://mine-the-void.vlmilan24.workers.dev/#arsenal)
+
+## Explore the live game
+
+| Feature | How it works |
+| --- | --- |
+| Continuous world | Clear 216,000 tiles across a single 600 × 360 map. Zoom out to find untouched pockets. |
+| 32 skills | Build around Kinetic, Ballistics, Arsenal, or Excavation. Kinetic includes Juggernaut Overdrive and Infinite Momentum. |
+| Up to 8 turrets | Unlock more slots as you mine. Each turret sweeps its aim and fires automatically. |
+| 5 relics | Excavate all four pieces of a relic to unlock its passive effect in the Void Codex. |
+| Secret vaults | Break through armored walls to reach gold cores. Rare cores pay four upgrade points. |
+
+## Live controls
 
 | Input | Action |
 | --- | --- |
-| Click or tap | Fire from the selected point in the current direction |
-| Press, drag, and release | Aim in any direction from the initial press point |
-| Hold left click or Space | Fire repeatedly at the current fire rate |
-| WASD and left/right arrows | Move the launch point and rotate the aim |
-| 1, 2, 3 | Select Pulse, Nova, or Phase |
-| Q, E, or right-click | Cycle through affordable shots |
-| C | Open or close the Void Codex |
-| Tab | Open or close the skill tree. Use arrow keys to navigate it and Enter to activate a button. |
-| Mouse wheel, pinch, or + and − | Zoom. Select Map to show the entire world. |
-| Shift-drag, middle-drag, or two-finger drag | Pan while zoomed in |
+| Tap, click or Space | Fire from the launch point |
+| Drag and release | Aim in any direction |
+| Hold | Fire repeatedly |
+| 1–4 | Pulse, Nova, Phase, Tachyon |
+| Q / E or right-click | Cycle available shots |
+| T or Turrets | Toggle turret placement |
+| Tab / C | Open the Skill Web or Void Codex |
+| Wheel or pinch | Zoom |
+| Shift-drag or two-finger drag | Pan |
+| Map | Fit the entire world on screen |
 
-## Mining and progression
+Progress saves in your browser. Use **Export save** before switching devices, then **Import save** on the other device.
 
-- A cleared tile reveals its final shade of gray and earns one charge. Tiles near the center are easier to mine. Tougher tiles and armored vaults appear farther out.
-- The world holds 300 treasures. A treasure awards one point, which you can spend on speed, fire rate, or lifespan. The next level costs its level number in points. Each upgrade caps at level 12.
-- Balls begin at 450 px/s with a 12-second lifespan and two shots per second. Kinetic improves speed, lifespan, and bounces. Ballistics adds spread, stray projectiles, and faster sustained fire. Arsenal upgrades Nova and Phase. Excavation improves charge, treasure detection, and late-game homing.
-- At 98% cleared, wall bounces gently steer balls toward the remaining tiles. The game saves tile damage, treasure progress, charge, skill ranks, and camera position in the current browser. Restarting after mining asks before replacing the saved world.
+## Run the repository version
 
-| Shot | Cost | Effect |
-| --- | --- | --- |
-| Pulse | Free | Ricochets and strips one layer per impact |
-| Nova | 12 charge | Strips one layer from the struck tile and its eight neighbors |
-| Phase | 22 charge | Passes through solid tiles and loses 0.35 seconds of life per tile hit |
-
-## Skill tree and saves
-
-Only skills with their prerequisites unlocked can be ranked up. The overlay pauses the world while open. The inspector shows the current effect, the next rank, and the point cost.
-
-Deep Void Battery awards one extra charge per rank on tiles with at least four starting layers. Golden Jackpot adds up to 100 treasures once per world. The added treasures stay in the world after a respec. Their shockwave requires the skill to be active. Saves from the previous upgrade system refund the old ranks as upgrade points.
-
-## Buried elements and the Void Codex
-
-- **Charge Capacitors** hold 20 extra charge. Cyan cracks mark tiles nearing exposure.
-- **Volatile Mines** blast a 5 × 5 area. Nearby mines cleared by the blast detonate 60 ms later.
-- **Prisms** stay on the surface after clearing. They split Pulse balls at opposing 30° angles with a short cooldown. Harmonic Core also lets Nova balls split once. The simulation supports up to 450 active balls.
-- **Encrypted Vaults** have eight six- or eight-layer walls around a core worth two upgrade points.
-- **Void Relics** occupy five 2 × 2 clusters at increasing distances from the center. Clear all four quadrants to unlock a passive ability. The Codex shows each discovery and gives hints for the ones still buried.
-
-Relic discoveries persist across restarts. Older saves keep their tile damage, treasure, and skills when the new elements are added.
+The public game is deployed separately. For the latest features, [play the live version](https://mine-the-void.vlmilan24.workers.dev/play.html). To run this branch locally, open [index.html](index.html) in a modern browser. The game bundles its fonts and artwork and generates sound with Web Audio.
 
 ## Build and verify
 
