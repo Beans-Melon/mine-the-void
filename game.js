@@ -277,13 +277,14 @@ function gameEvent(event, data) {
     if(reboot||rivalReboot||kind==='deploy'||kind==='rival-deploy') rings.push({x,y,event:rivalReboot?'nova':'capacitor',radius:reboot||rivalReboot?10:2,duration:.6,life:.6});
     if(reboot) showNotice('Reboot · Kept '+Math.round(world.stats.defense.rebootRetention*100)+'% Charge and 50% Blocks',3);
     if(rivalReboot) {
+      const pts=data.points||3;
       enemyAlert.hidden=false;
       enemyAlert.style.background='#1a0726';
       enemyAlert.style.borderColor='#c77dff';
       enemyAlert.style.color='#f3d5ff';
       alertUntil=world.time+4.5;
-      enemyAlert.textContent='★ RIVAL CITADEL BREACHED · Plundered +'+data.blocks+' Blocks, +'+data.charge+' Charge & +3 Points!';
-      showNotice('Rival Citadel rebooting (20s) · +3 Upgrade Points!',4,true);
+      enemyAlert.textContent='★ RIVAL CITADEL BREACHED · Plundered +'+data.blocks+' Blocks, +'+data.charge+' Charge & +'+pts+' Points!';
+      showNotice('Rival Citadel rebooting (15s) · +'+pts+' Upgrade Points!',4,true);
     }
     if(kind==='awake' || destroyed) {
       enemyAlert.hidden=false;
@@ -453,7 +454,7 @@ function updateHud() {
       rivalButton.textContent=Math.ceil(rv.base.hp)+'/'+rv.base.maxHp;
     }
     rivalButton.title=rv?.base
-      ? 'Scout Rival Void Citadel · '+world.rivalCombatTurretCount+'/'+world.rivalTurretLimit+' turrets · '+rv.fields.size+' shields · '+number.format(rv.cleared)+' tiles mined'
+      ? 'Scout Rival Void Citadel · '+world.rivalCombatTurretCount+'/'+world.rivalTurretLimit+' turrets · '+rv.fields.size+' shields · '+rv.skillSpent+' skill pts · '+number.format(rv.cleared)+' tiles mined'
       : 'Deploys across the map after HomeBase';
   }
   buildButton.textContent='Fortify · '+world.fieldCost;
@@ -1020,15 +1021,31 @@ function drawDefense(ctx,u) {
     if(stunned) {
       ctx.strokeStyle='#c77dff';
       ctx.lineWidth=2.2*u;
-      circle(rb.x,rb.y,19*u,1-(rv.rebootUntil-world.time)/20);
+      circle(rb.x,rb.y,19*u,1-(rv.rebootUntil-world.time)/15);
     }
     integrity(rb,17.5*u,'#ff4d6d');
+  }
+  if(rv.cursor && rv.base && world.time>=rv.rebootUntil && isVisible(rv.cursor.x,rv.cursor.y,24*u)) {
+    ctx.save();
+    ctx.globalAlpha=.65*pulse;
+    ctx.strokeStyle='#ff4d6d';
+    ctx.lineWidth=1.3*u;
+    circle(rv.cursor.x,rv.cursor.y,7.5*u);
+    ctx.beginPath();
+    ctx.moveTo(rv.cursor.x+Math.cos(rv.aim)*5*u, rv.cursor.y+Math.sin(rv.aim)*5*u);
+    ctx.lineTo(rv.cursor.x+Math.cos(rv.aim)*15*u, rv.cursor.y+Math.sin(rv.aim)*15*u);
+    ctx.stroke();
+    ctx.restore();
   }
   for(const rt of rv.turrets.values()) {
     if(!isVisible(rt.x,rt.y,24*u)) continue;
     const m=7*u;
     if(rt.repair) {
       ctx.save();
+      ctx.strokeStyle='#ff70a666';
+      ctx.fillStyle='#ff70a612';
+      ctx.lineWidth=.7;
+      ctx.beginPath();ctx.arc(rt.x,rt.y,1.5*tile,0,Math.PI*2);ctx.fill();ctx.stroke();
       ctx.translate(rt.x,rt.y);
       ctx.scale(m,m);
       ctx.fillStyle='#2b081c';
@@ -1050,11 +1067,25 @@ function drawDefense(ctx,u) {
       }
       ctx.closePath();ctx.fill();ctx.stroke();
       ctx.strokeStyle='#ff4d6d';
-      ctx.lineWidth=2.2*u;
+      ctx.lineWidth=2.0*u;
       ctx.beginPath();
-      ctx.moveTo(rt.x,rt.y);
-      ctx.lineTo(rt.x+Math.cos(rt.angle)*m*1.75,rt.y+Math.sin(rt.angle)*m*1.75);
+      const rFan=rt.mode===0 ? rv.stats.defense.fan : 0;
+      for(let i=0;i<=rFan;i++) {
+        const off=i===0 ? 0 : i===2 || (rFan===1 && rt.volleys%2) ? -.12 : .12;
+        const a=rt.angle+off;
+        ctx.moveTo(rt.x,rt.y);
+        ctx.lineTo(rt.x+Math.cos(a)*m*1.75,rt.y+Math.sin(a)*m*1.75);
+      }
       ctx.stroke();
+    }
+    if(world.isRivalLinkedStructure(rt.index)) {
+      ctx.save();
+      ctx.translate(rt.x,rt.y);
+      ctx.rotate(Math.PI/4);
+      ctx.fillStyle='#c77dff';
+      const rr=Math.min(2.3,1.8*u);
+      ctx.fillRect(-rr,-rr,2*rr,2*rr);
+      ctx.restore();
     }
     if(rt.hp<rt.maxHp) integrity(rt,10*u,'#ff4d6d');
   }
@@ -1270,20 +1301,33 @@ function draw() {
   if (crowded) drawCrowdedTrails(visibleBalls, pulseOpacity, screenUnit);
   for (const ball of visibleBalls) drawBall(ball, pulseOpacity, crowded, screenUnit);
   for (const rb of world.rival.balls) {
-    if (!isVisible(rb.x, rb.y, 40 * screenUnit)) continue;
-    ctx.globalAlpha = .55;
-    ctx.strokeStyle = '#ff4d6d';
-    ctx.lineWidth = 1.4 * screenUnit;
+    if (!isVisible(rb.x, rb.y, 48 * screenUnit)) continue;
+    const rOpacity = clamp(rb.life / 2, 0, 1);
+    ctx.globalAlpha = rOpacity * .52;
+    ctx.strokeStyle = rb.mode === 0 ? '#ff4d6d' : SHOTS[rb.mode].color;
+    ctx.lineWidth = (rb.mode === 2 ? 1.5 : 1.05) * screenUnit;
     ctx.beginPath();
-    ctx.moveTo(rb.x - rb.vx * .022, rb.y - rb.vy * .022);
+    if (rb.trailCount) {
+      for (let i = 0; i < rb.trailCount; i++) {
+        const tIdx = ((rb.trailHead + 8 - rb.trailCount + i) % 8) * 2;
+        ctx.lineTo(rb.trail[tIdx], rb.trail[tIdx + 1]);
+      }
+    } else {
+      ctx.moveTo(rb.x - rb.vx * .022, rb.y - rb.vy * .022);
+    }
     ctx.lineTo(rb.x, rb.y);
     ctx.stroke();
-    ctx.globalAlpha = .92;
-    const rr = 6.2 * screenUnit;
+    ctx.globalAlpha = rOpacity * .88;
+    const rr = 5.6 * screenUnit;
     ctx.drawImage(hostileSprite, rb.x - rr, rb.y - rr, rr * 2, rr * 2);
+    if (orbs[rb.mode]) {
+      ctx.globalAlpha = rOpacity * .65;
+      ctx.drawImage(orbs[rb.mode], rb.x - rr * .78, rb.y - rr * .78, rr * 1.56, rr * 1.56);
+    }
+    ctx.globalAlpha = rOpacity;
     ctx.fillStyle = SHOTS[rb.mode].color;
     ctx.beginPath();
-    ctx.arc(rb.x, rb.y, 1.5 * screenUnit, 0, Math.PI * 2);
+    ctx.arc(rb.x, rb.y, 1.45 * screenUnit, 0, Math.PI * 2);
     ctx.fill();
     if (rb.cargoBlocks || rb.cargoCharge) {
       ctx.fillStyle = '#c77dff';

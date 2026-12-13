@@ -95,8 +95,9 @@ test('Rebound Dynamo and Juggernaut Overdrive trigger on inner cavern rock bounc
   assert.equal(world.grid[20][22], 0);
 });
 
-test('Rival Void Citadel deploys far from HomeBase, obeys building rules, mines, and reboots with plunder', () => {
-  const world = new MineWorld();
+test('Rival Void Citadel and Enemy Outposts share exact Void unit damage, terrain scaling, player limits, and aggressive fortress building', () => {
+  const events = [];
+  const world = new MineWorld((ev, data) => events.push({ ev, data }));
   world.reset(2026);
   // Even a center deployment places Rival Base >= 225 tiles away
   world.openStart({ x: 4500, y: 2700 });
@@ -107,37 +108,80 @@ test('Rival Void Citadel deploys far from HomeBase, obeys building rules, mines,
   assert.ok(Math.hypot(rx - hx, ry - hy) >= 225);
   assert.equal(world.homeBase.maxHp, HOME_BASE_HP);
   assert.equal(world.rivalBase.maxHp, HOME_BASE_HP);
-  // Rival Base already placed its opening Combat Turret on cleared floor paying 50 Blocks
-  assert.equal(world.rivalCombatTurretCount, 1);
-  for (const t of world.rival.turrets.values()) {
-    assert.equal(world.health[t.index], 0);
+
+  // 1. Symmetric Void HP around both bases (~30 HP first ring, no 480 HP penalty around Rival)
+  const homeRingIdx = hy * WORLD.columns + (hx + 2);
+  const rivalRingIdx = ry * WORLD.columns + (rx + 2);
+  if (world.specialType[homeRingIdx] === TILE_TYPE.NONE && world.specialType[rivalRingIdx] === TILE_TYPE.NONE) {
+    assert.equal(world.maxHealth[homeRingIdx], 30 * HP_UNITS);
+    assert.equal(world.maxHealth[rivalRingIdx], 30 * HP_UNITS);
   }
 
-  // Advance simulation so Rival Base fires balls, mines rock, and builds shields
-  world.rival.blocks = 200;
-  world.rival.charge = 90;
-  for (let step = 0; step < 60; step++) world.advance(0.05);
-  assert.ok(world.rival.fields.size >= 1);
-  for (const f of world.rival.fields.values()) {
-    assert.equal(world.health[f.index], 0);
-    assert.ok(f.maxHp >= WALL_HP);
+  // 2. Exact same starting limitation as player: 3x3 breach resources (<= 9 Blocks, 0 pre-built cheat turrets, 1 slot)
+  assert.ok(world.rival.blocks <= 9);
+  assert.equal(world.rivalCombatTurretCount, 0);
+  assert.equal(world.rivalTurretLimit, 1);
+
+  // 3. Exact same Unit Damage effect on Voids for Rival balls AND wild Enemy Outpost hostiles
+  const testRockIdx = ry * WORLD.columns + (rx + 2);
+  world.specialType[testRockIdx] = TILE_TYPE.NONE;
+  world.armored[testRockIdx] = 0;
+  world.health[testRockIdx] = world.maxHealth[testRockIdx] = 40 * HP_UNITS;
+  const rBall = world.makeRivalBall(0, { x: (rx + 1.5) * WORLD.tile, y: (ry + .5) * WORLD.tile }, 0);
+  world.impactRival(rBall, rx + 2, ry, true);
+  assert.equal(world.health[testRockIdx], (40 - 2) * HP_UNITS, 'Rival Pulse deals exact 2.0 unit damage');
+
+  // Wild Enemy Outpost hostile orb launched from cleared floor (rx + 1.6) also deals 2.0 unit damage on bounce
+  world.hostiles.push({
+    x: (rx + 1.6) * WORLD.tile, y: (ry + .5) * WORLD.tile,
+    vx: 250, vy: 0, life: 5, contact: -1,
+  });
+  world.updateDefense(0.05);
+  assert.equal(world.health[testRockIdx], (38 - 2) * HP_UNITS, 'Wild hostile shot deals exact 2.0 unit damage to Void');
+
+  // 4. Aggressive Fortress Building under exact player limits (500-tile 2nd turret unlock, skills, shields, repair turret)
+  for (let dy = -5; dy <= 5; dy++) for (let dx = -5; dx <= 5; dx++) {
+    const idx = (ry + dy) * WORLD.columns + (rx + dx);
+    if (world.health[idx] && !world.treasures.has(idx) && !world.relicFor[idx]) {
+      world.health[idx] = 0;
+      world.cleared++;
+      world.rival.cleared++;
+    }
+  }
+  world.rival.cleared = 600; // Crosses player TURRET_UNLOCKS[0] === 500 -> 2 turret slots
+  assert.equal(world.rivalTurretLimit, 2);
+  world.rival.points = 12;
+  world.rival.blocks = 650;
+  world.rival.charge = 160;
+  for (let step = 0; step < 30; step++) world.advance(0.1);
+
+  assert.ok(world.rival.skillSpent > 0, 'Rival invested earned points into Skill Web');
+  assert.ok(world.rivalCombatTurretCount >= 2, 'Rival filled unlocked Combat Turret slots');
+  assert.ok(world.rival.fields.size >= 6, 'Rival built connected Force Field bastion');
+  assert.ok([...world.rival.turrets.values()].some(t => t.repair), 'Rival deployed Repair Turret');
+  assert.ok([...world.rival.turrets.values()].some(t => !t.repair && t.mode !== 0), 'Rival specialized turret mode for 50 Charge');
+  for (const s of [...world.rival.fields.values(), ...world.rival.turrets.values()]) {
+    assert.equal(world.health[s.index], 0);
+    assert.ok(world.isRivalLinkedStructure(s.index), 'Rival structures form an edge-connected fortress');
   }
 
-  // Breaching Rival Citadel core triggers 20s reboot and awards 50% plunder + 3 points
+  // 5. Breaching Rival Citadel core triggers 15s reboot and awards plunder + 3 points (+ vaulted gold)
+  world.rival.vaultedGold = 2;
   const pointsBefore = world.points;
   const blocksBefore = world.minedBlocks + world.pendingBlocks;
-  world.damageEnemy(world.rivalBase.index, 10000);
-  assert.equal(world.points, pointsBefore + 3);
+  world.damageEnemy(world.rivalBase.index, 20000);
+  assert.equal(world.points, pointsBefore + 5);
   assert.ok(world.minedBlocks + world.pendingBlocks >= blocksBefore + 120);
   assert.ok(world.rival.rebootUntil > world.time);
   assert.equal(world.rivalBase.hp, Math.round(world.rivalBase.maxHp * 0.5));
 
-  // Round-trip v15 save preserves Rival Citadel and all structures
+  // 6. Round-trip v16 save preserves Rival Citadel, skills, shields, and turrets
   const snap = world.snapshot();
   assert.equal(snap.version, SAVE_VERSION);
   const restored = new MineWorld();
   assert.ok(restored.restore(snap));
   assert.equal(restored.rivalBase.index, world.rivalBase.index);
+  assert.equal(restored.rival.skillSpent, world.rival.skillSpent);
   assert.equal(restored.rival.fields.size, world.rival.fields.size);
   assert.equal(restored.rival.turrets.size, world.rival.turrets.size);
 });

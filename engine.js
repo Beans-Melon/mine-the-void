@@ -8,7 +8,7 @@ const STANDARD_HP = 100; // Pre-deployment and v13 save baseline
 const MIN_VOID_HP = 30;
 const MAX_VOID_HP = 500;
 const HP_UNITS = 2;
-const SAVE_VERSION = 15;
+const SAVE_VERSION = 16;
 const MAX_KINETIC_SPEED = 4800;
 const MAX_KINETIC_ECHOES = 96;
 const MAX_TURRETS = 10;
@@ -21,8 +21,16 @@ const TURRET_LIMITS = Object.freeze({cadence:30, power:5});
 const MAX_ENEMIES = 7000;
 const SAFE_ZONE_RADIUS = 15;
 const MAX_HOSTILES = 48;
-const MAX_RIVAL_BALLS = 44;
-const RIVAL_TURRET_UNLOCKS = [120, 400, 950, 1800, 3200, 5200, 8000, 12000, 17500];
+const RIVAL_BUILD_ORDER = Object.freeze([
+  'overclocked_trigger', 'velocity_coil', 'twin_barrel_cursor', 'block_masons',
+  'cargo_magnetics', 'citadel_plating', 'aegis_grid', 'leyline_extraction',
+  'superball_alloy', 'blast_radius_core', 'thermobaric_payload', 'tachyon_lensing',
+  'phase_conduit', 'ricochet_amplifier', 'auto_turret_beacon', 'kinetic_battering_ram',
+  'concussive_wave', 'wall_capacitor', 'quantum_tunneling', 'tachyon_thermal_shear',
+  'nanite_auto_grid', 'critical_ballistics', 'ordnance_economizer', 'vault_cracker',
+  'cluster_sub_munitions', 'juggernaut_overdrive', 'infinite_architect',
+  'bullet_hell_void', 'infinite_momentum', 'infinite_ordnance',
+]);
 const BALL_GUN = Object.freeze({range:10 * WORLD.tile, cooldown:.75, damage:6});
 const ENEMY_HP = 900;
 const MIN_ENEMY_HP = 280;
@@ -92,6 +100,7 @@ class MineWorld {
     this.pendingMines = [];
     this.seedBursts = [];
     this.autoTime = [0, 0, 0];
+    this.ballCellHead = new Int32Array(CELL_COUNT).fill(-1);
     this.reset();
   }
 
@@ -250,21 +259,38 @@ class MineWorld {
     for (const angle of [-Math.PI / 2, Math.PI / 6, Math.PI * 5 / 6]) this.queuePulse(origin, angle);
   }
 
-  // Run only on deployment and restore. The first mineable ring starts at
-  // 30 HP. Normalize against the farthest corner, including off-center starts.
-  scaleTerrain(home) {
+  // Run only on deployment and restore. The first mineable ring around both
+  // HomeBase and Rival Citadel starts at 30 HP and scales up to 500 HP in deep space.
+  scaleTerrain(home, rival = null) {
     const {columns,rows}=WORLD;
     const x=home%columns, y=Math.floor(home/columns);
-    const far=Math.hypot(Math.max(x,columns-1-x),Math.max(y,rows-1-y));
-    const slope=(MAX_VOID_HP-MIN_VOID_HP)/(far-2);
+    const hasRival=Number.isInteger(rival) && rival>=0 && rival<CELL_COUNT;
+    const rx=hasRival ? rival%columns : -1, ry=hasRival ? Math.floor(rival/columns) : -1;
+    let far=0;
+    if(hasRival) {
+      for(let sr=0;sr<rows;sr+=15) for(let sc=0;sc<columns;sc+=20) {
+        const d=Math.min(Math.hypot(sc-x,sr-y), Math.hypot(sc-rx,sr-ry));
+        if(d>far) far=d;
+      }
+      for(const [sc,sr] of [[0,0],[columns-1,0],[0,rows-1],[columns-1,rows-1]]) {
+        const d=Math.min(Math.hypot(sc-x,sr-y), Math.hypot(sc-rx,sr-ry));
+        if(d>far) far=d;
+      }
+      far=Math.max(40, far);
+    } else {
+      far=Math.hypot(Math.max(x,columns-1-x),Math.max(y,rows-1-y));
+    }
+    const slope=(MAX_VOID_HP-MIN_VOID_HP)/Math.max(1, far-2);
     for(let row=0;row<rows;row++) {
       const dy2=(row-y)**2;
+      const rdy2=hasRival ? (row-ry)**2 : 0;
       for(let col=0;col<columns;col++) {
         const i=row*columns+col;
-        const distance=Math.sqrt((col-x)**2+dy2);
+        const dHome=(col-x)**2+dy2;
+        const dMin=hasRival ? Math.sqrt(Math.min(dHome, (col-rx)**2+rdy2)) : Math.sqrt(dHome);
         const type=this.specialType[i];
         const mult=type===TILE_TYPE.VAULT_WALL ? 1.65 : type===TILE_TYPE.RELIC_QUAD ? 1.35 : 1;
-        const max=Math.min(MAX_VOID_HP*HP_UNITS, Math.round((MIN_VOID_HP+Math.round(Math.max(0,distance-2)*slope))*mult)*HP_UNITS);
+        const max=Math.min(MAX_VOID_HP*HP_UNITS, Math.round((MIN_VOID_HP+Math.round(Math.max(0,dMin-2)*slope))*mult)*HP_UNITS);
         const hp=this.health[i], old=this.maxHealth[i];
         this.health[i]=hp===old ? max : hp===0 ? 0 : clamp(Math.round(hp*max/old),1,max-1);
         this.maxHealth[i]=max;
@@ -305,7 +331,7 @@ class MineWorld {
     const mask = (1 << shift) - 1;
     const packedAt = offset => data.damage[offset] + data.damage[offset + 1] * 256 +
       data.damage[offset + 2] * 65536 + (deep ? data.damage[offset + 3] * 16777216 : 0);
-    if (![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, SAVE_VERSION].includes(data?.version) || !Number.isInteger(data.seed) || data.seed < 0 || data.seed > 0xffffffff ||
+    if (![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, SAVE_VERSION].includes(data?.version) || !Number.isInteger(data.seed) || data.seed < 0 || data.seed > 0xffffffff ||
         typeof data.charge !== "number" || !Number.isSafeInteger(data.charge*2) || data.charge<0 || !Number.isSafeInteger(data.points) || data.points<0 ||
         !(data.damage instanceof Uint8Array) || data.damage.length % stride !== 0 ||
         data.damage.length > CELL_COUNT * stride || (deep && (!Number.isInteger(data.damageChargeBuffer) ||
@@ -356,7 +382,9 @@ class MineWorld {
     this.legacyGold = current ? [...data.legacyGold] : legacy ? [] : [...data.extraTreasures];
     const oldHealth = this.generate(data.version>=13 ? 0 : data.version);
     // Current saves already store radial damage in half-HP units.
-    if(data.version>=14 && data.defense?.home) this.scaleTerrain(data.defense.home[0]);
+    if(data.version>=14 && data.defense?.home) {
+      this.scaleTerrain(data.defense.home[0], data.version>=16 ? data.defense?.rival?.base?.[0] : null);
+    }
     this.jackpotPlanted = legacy ? false : data.jackpotPlanted;
     this.extraTreasures = legacy ? [] : data.extraTreasures.filter(index => !this.treasures.has(index));
     for (const index of this.extraTreasures) {
@@ -411,10 +439,11 @@ class MineWorld {
     this.turrets = new Map((data.version >= 7 ? data.turrets.slice(0,data.version===9 ? MAX_TURRETS : CELL_COUNT) : [])
       .map(index => [index, this.createTurret(index)]));
     this.loadDefense(data.version>=11 ? data.defense : null, data.version);
-    if(data.version<14 && this.homeBase) this.scaleTerrain(this.homeBase.index);
-    this.syncStructureStats();
-    this.secureHomeBase();
     if(this.homeBase && !this.rival.base) this.deployRivalBase();
+    if(data.version<16 && this.homeBase) this.scaleTerrain(this.homeBase.index, this.rival.base?.index);
+    this.syncStructureStats();
+    this.syncRivalStructureStats();
+    this.secureHomeBase();
     if (current) {
       for (const mine of data.pendingMines) {
         if (!this.health[mine.index] && this.specialType[mine.index] === TILE_TYPE.VOLATILE_MINE) {
@@ -615,6 +644,9 @@ class MineWorld {
 
   get rivalBase() { return this.rival?.base || null; }
   get rivalFieldCost() { return 15 + 3 * this.rival.fields.size; }
+  get rivalTurretBuildCost() {
+    return Math.max(20, TURRET_BASE_COST - this.rival.stats.defense.turretDiscount);
+  }
   get rivalCombatTurretCount() {
     let count = 0;
     for (const t of this.rival.turrets.values()) if (!t.repair) count++;
@@ -622,8 +654,8 @@ class MineWorld {
   }
   get rivalTurretLimit() {
     let slots = 1;
-    for (const threshold of RIVAL_TURRET_UNLOCKS) if (this.rival.cleared >= threshold) slots++;
-    return Math.min(MAX_TURRETS, slots);
+    for (const threshold of TURRET_UNLOCKS) if (this.rival.cleared >= threshold) slots++;
+    return Math.min(MAX_TURRETS, slots + this.rival.stats.ballistics.auto_turret_beacon);
   }
 
   resetDefense(populate=true) {
@@ -641,9 +673,16 @@ class MineWorld {
     this.hostiles=[];
     this.deployedEnemies=0;
     this.nextShooter=0;
+    const rivalRanks=emptyRanks();
     this.rival={
-      base:null, blocks:0, charge:0, cleared:0, fields:new Map(), turrets:new Map(),
-      balls:[], links:null, nextFire:0, nextBuild:0, aim:0, rebootUntil:0, raidsDefeated:0,
+      base:null, blocks:0, charge:0, pendingBlocks:0, pendingCharge:0,
+      cleared:0, points:0, skillSpent:0, vaultedGold:0,
+      ranks:rivalRanks, stats:computeSkillModifiers(rivalRanks),
+      fields:new Map(), turrets:new Map(), balls:[], pendingBalls:[],
+      links:null, auraLinks:null, cavern:new Set(), frontier:[],
+      cursor:null, nextShot:0, nextBuild:0, nextScan:0, holdSince:0,
+      pulseShots:0, triggerCount:0, novaShots:0, freeNova:false,
+      aim:0, rebootUntil:0, raidsDefeated:0,
     };
     if(populate) this.buryEnemies();
   }
@@ -664,7 +703,7 @@ class MineWorld {
       const rv=this.rival.base.index;
       const dx=i%WORLD.columns-rv%WORLD.columns;
       const dy=Math.floor(i/WORLD.columns)-Math.floor(rv/WORLD.columns);
-      if(dx*dx+dy*dy<=12**2) return true;
+      if(dx*dx+dy*dy<=SAFE_ZONE_RADIUS**2) return true;
     }
     return false;
   }
@@ -673,7 +712,11 @@ class MineWorld {
     if(!this.homeBase) return ENEMY_HP;
     const hx=this.homeBase.index%WORLD.columns, hy=Math.floor(this.homeBase.index/WORLD.columns);
     const far=Math.max(40, Math.hypot(Math.max(hx,WORLD.columns-1-hx),Math.max(hy,WORLD.rows-1-hy)));
-    const dist=Math.hypot(index%WORLD.columns-hx, Math.floor(index/WORLD.columns)-hy);
+    let dist=Math.hypot(index%WORLD.columns-hx, Math.floor(index/WORLD.columns)-hy);
+    if(this.rival?.base) {
+      const rx=this.rival.base.index%WORLD.columns, ry=Math.floor(this.rival.base.index/WORLD.columns);
+      dist=Math.min(dist, Math.hypot(index%WORLD.columns-rx, Math.floor(index/WORLD.columns)-ry));
+    }
     const t=clamp((dist-SAFE_ZONE_RADIUS)/Math.max(1,far-SAFE_ZONE_RADIUS), 0, 1);
     return Math.round(MIN_ENEMY_HP + (ENEMY_HP - MIN_ENEMY_HP) * t);
   }
@@ -836,9 +879,9 @@ class MineWorld {
     return this.baseAuraLinks.has(index);
   }
 
-  isRivalDropOff(index) {
+  ensureRivalLinks() {
     const rv=this.rival;
-    if(!rv?.base) return false;
+    if(!rv?.base) return new Set();
     if(!rv.links) {
       const links=new Set([rv.base.index]);
       const visit=i=>{
@@ -852,8 +895,39 @@ class MineWorld {
         if(i+WORLD.columns<CELL_COUNT) visit(i+WORLD.columns);
       }
       rv.links=links;
+      rv.auraLinks=null;
     }
-    return rv.links.has(index);
+    return rv.links;
+  }
+
+  isRivalLinkedStructure(index) {
+    if(!this.rival?.base) return false;
+    return this.ensureRivalLinks().has(index);
+  }
+
+  isRivalDropOff(index) {
+    const rv=this.rival;
+    if(!rv?.base) return false;
+    const links=this.ensureRivalLinks();
+    if(links.has(index)) return true;
+    const aura=rv.stats.defense.dropAura;
+    if(!aura) return false;
+    if(!rv.auraLinks) {
+      const expanded=new Set(links);
+      for(const base of links) {
+        const bx=base%WORLD.columns, by=Math.floor(base/WORLD.columns);
+        for(let dy=-aura;dy<=aura;dy++) {
+          const r=by+dy;
+          if(r<0 || r>=WORLD.rows) continue;
+          for(let dx=-aura;dx<=aura;dx++) {
+            const c=bx+dx;
+            if(c>=0 && c<WORLD.columns) expanded.add(r*WORLD.columns+c);
+          }
+        }
+      }
+      rv.auraLinks=expanded;
+    }
+    return rv.auraLinks.has(index);
   }
 
   friendlyAt(i) {
@@ -924,31 +998,40 @@ class MineWorld {
     const target=this.hostileAt(i);
     if(!target || amount<=0) return false;
     const rv=this.rival;
-    if(target===rv.base) amount*=.85;
-    target.hp-=amount;
+    const rd=rv.stats.defense;
+    const isRivalShield=rv.fields.has(i);
+    const reduction=isRivalShield ? rd.shieldReduction : target===rv.base ? rd.baseReduction : 0;
+    target.hp-=amount*(1-reduction);
+    if(isRivalShield) rv.charge+=rv.stats.kinetic.wall_capacitor;
     let kind='strike';
     if(target.hp<=0) {
       if(target===rv.base) {
-        const stolenBlocks=Math.max(120, Math.floor(rv.blocks*.5));
-        const stolenCharge=Math.max(100, Math.floor(rv.charge*.5));
-        rv.blocks=Math.floor(rv.blocks*.5);
-        rv.charge=Math.floor(rv.charge*.5);
+        const lostBlocks=Math.floor(rv.blocks*.5);
+        const retainedCharge=Math.floor(rv.charge*rd.rebootRetention*2)/2;
+        const lostCharge=Math.max(0, Math.floor(rv.charge - retainedCharge));
+        const stolenBlocks=Math.max(120, lostBlocks);
+        const stolenCharge=Math.max(100, lostCharge);
+        const recoveredGold=rv.vaultedGold||0;
+        rv.blocks-=lostBlocks;
+        rv.charge=retainedCharge;
+        rv.vaultedGold=0;
         rv.base.hp=Math.round(rv.base.maxHp*.5);
-        rv.rebootUntil=this.time+20;
+        rv.rebootUntil=this.time+15;
         rv.raidsDefeated++;
-        for(const b of rv.balls) if(Math.hypot(b.x-rv.base.x,b.y-rv.base.y)<=WORLD.tile*12) b.life=0;
+        for(const b of rv.balls) if(Math.hypot(b.x-rv.base.x,b.y-rv.base.y)<=WORLD.tile*10) b.life=0;
         this.collect(source,stolenBlocks,stolenCharge);
-        this.points+=3;
-        this.onEvent('defense',{kind:'rival-reboot',index:i,blocks:stolenBlocks,charge:stolenCharge});
+        const bonusPoints=3+recoveredGold;
+        this.points+=bonusPoints;
+        this.onEvent('defense',{kind:'rival-reboot',index:i,blocks:stolenBlocks,charge:stolenCharge,points:bonusPoints});
         return true;
       } else if(rv.turrets.delete(i)) {
-        rv.links=null;
+        rv.links=rv.auraLinks=null;
         this.collect(source,25,30);
         const bonus=this.roll(.35+this.stats.goldYield);
         if(bonus) this.points++;
         kind=bonus?'rival-jackpot':'rival-destroyed';
       } else if(rv.fields.delete(i)) {
-        rv.links=null;
+        rv.links=rv.auraLinks=null;
         this.collect(source,5,8);
         kind='rival-shield-down';
       } else if(this.enemies.delete(i)) {
@@ -986,6 +1069,19 @@ class MineWorld {
       }
     }
     this.onEvent('defense',{kind,index:ally.index});
+  }
+
+  guardingAllyWall(i) {
+    const isProtected=this.homeBase?.index===i || this.turrets.has(i);
+    if(!isProtected || !this.fields.size) return null;
+    const col=i%WORLD.columns, row=Math.floor(i/WORLD.columns);
+    for(const [dx,dy] of NEIGHBORS) {
+      const x=col+dx, y=row+dy;
+      if(x<0 || x>=WORLD.columns || y<0 || y>=WORLD.rows) continue;
+      const wall=this.fields.get(y*WORLD.columns+x);
+      if(wall) return wall;
+    }
+    return null;
   }
 
   guardingWall(i) {
@@ -1089,6 +1185,78 @@ class MineWorld {
     return null;
   }
 
+  buildPlayerBallGrid() {
+    for(let idx=0; idx<this.balls.length; idx++) {
+      const b=this.balls[idx];
+      if(b.life<=0) { b._gridCell=-1; continue; }
+      const c=this.cargoCell(b);
+      b._gridCell=c;
+      b._nextInCell=this.ballCellHead[c];
+      this.ballCellHead[c]=idx;
+    }
+  }
+
+  clearPlayerBallGrid() {
+    for(let idx=0; idx<this.balls.length; idx++) {
+      const c=this.balls[idx]._gridCell;
+      if(c>=0) this.ballCellHead[c]=-1;
+    }
+  }
+
+  collidePlayerBall(proj) {
+    if(!this.balls.length) return false;
+    const col=Math.floor(proj.x/WORLD.tile), row=Math.floor(proj.y/WORLD.tile);
+    for(let dy=-1;dy<=1;dy++) {
+      const r=row+dy;
+      if(r<0 || r>=WORLD.rows) continue;
+      for(let dx=-1;dx<=1;dx++) {
+        const c=col+dx;
+        if(c<0 || c>=WORLD.columns) continue;
+        let idx=this.ballCellHead[r*WORLD.columns+c];
+        while(idx>=0) {
+          const pBall=this.balls[idx];
+          if(pBall.life>0 && (pBall.x-proj.x)**2+(pBall.y-proj.y)**2<=36) {
+            this.intercept(proj);
+            return true;
+          }
+          idx=pBall._nextInCell;
+        }
+      }
+    }
+    return false;
+  }
+
+  damageVoidFromHostile(col, row, damage = SHOTS[0].damage) {
+    if(col<0 || col>=WORLD.columns || row<0 || row>=WORLD.rows) return false;
+    const index=row*WORLD.columns+col;
+    const prev=this.health[index];
+    if(!prev) return false;
+    const protectedTile=this.treasures.has(index) || this.relicFor[index]>0;
+    const floor=protectedTile ? 2*HP_UNITS : 0;
+    if(prev<=floor) return false;
+    const armor=this.armored[index] ? 1 : 1;
+    const dealt=Math.min(prev-floor, Math.max(1, Math.round(damage*armor*HP_UNITS)));
+    const next=this.health[index]=prev-dealt;
+    if(!next) {
+      this.cleared++;
+      if(this.specialType[index]===TILE_TYPE.VOLATILE_MINE) {
+        this.pendingMines.push({index, depth:0, at:this.time});
+      }
+      if(this.enemies.get(index)?.buried) this.revealEnemy(this.enemies.get(index), 0, null);
+      const threshold=this.cleanupStart;
+      if(this.cleared===threshold) this.trackRemaining();
+      else if(this.cleared>threshold) this.remaining.delete(index);
+      if(MILESTONES.has(this.cleared)) {
+        const reward=this.cleared===CELL_COUNT?10:2;
+        this.points+=reward;
+        this.onEvent('milestone',{reward,cleared:this.cleared});
+      }
+    }
+    this.onEvent('hit',{col,row,health:next,maxHealth:this.maxHealth[index],treasure:false,goldValue:0,mode:0});
+    if(this.cleared===CELL_COUNT) this.onEvent('complete');
+    return true;
+  }
+
   updateDefense(dt) {
     if(!this.homeBase || this.cleared===CELL_COUNT) return;
     const regen=this.stats.defense.autoRegen;
@@ -1101,7 +1269,7 @@ class MineWorld {
         }
       }
     }
-    const targets=[this.homeBase,...this.turrets.values()];
+    const targets=[this.homeBase,...this.turrets.values(),...(this.rival.base?[this.rival.base,...this.rival.turrets.values()]:[])];
     // Rotate priority so a full shot pool cannot starve later discoveries.
     const active=[...this.activeEnemies.values()];
     const start=this.nextShooter;
@@ -1109,12 +1277,13 @@ class MineWorld {
       const pos=(start+n)%active.length;
       const e=active[pos];
       const t=this.nearest(e,targets);
+      if(!t) continue;
       const delta=Math.atan2(t.y-e.y,t.x-e.x)-e.angle;
       e.angle+=clamp(Math.atan2(Math.sin(delta),Math.cos(delta)),-5*dt,5*dt);
       if(this.time>=e.nextShot && this.hostiles.length<MAX_HOSTILES) {
         this.nextShooter=pos+1;
         const speed=450*.75;
-        this.hostiles.push({x:e.x,y:e.y,vx:speed*Math.cos(e.angle),vy:speed*Math.sin(e.angle),life:10});
+        this.hostiles.push({x:e.x,y:e.y,vx:speed*Math.cos(e.angle),vy:speed*Math.sin(e.angle),life:10,contact:-1});
         e.nextShot=this.time+2.4-.04*(this.fieldNumber-1);
       }
       if(this.time>=e.fortifyAt+1.5) {
@@ -1123,30 +1292,51 @@ class MineWorld {
       }
     }
     if(!this.hostiles.length) return;
+    this.buildPlayerBallGrid();
     // Small steps prevent shots crossing shields at low frame rates.
     const steps=Math.ceil(dt*337.5/5);
+    const rv=this.rival;
     for(const b of this.hostiles) {
       b.life-=dt;
-      const slow=this.stats.defense.slow;
-      const scale=slow && Math.hypot(b.x-this.homeBase.x,b.y-this.homeBase.y)<=7*WORLD.tile ? 1-slow : 1;
+      const pSlow=this.stats.defense.slow;
+      const rSlow=rv.base ? rv.stats.defense.slow : 0;
+      const scale=pSlow && Math.hypot(b.x-this.homeBase.x,b.y-this.homeBase.y)<=7*WORLD.tile ? 1-pSlow :
+        rSlow && Math.hypot(b.x-rv.base.x,b.y-rv.base.y)<=7*WORLD.tile ? 1-rSlow : 1;
       for(let n=0;n<steps && b.life>0;n++) {
         for(const axis of ['x','y']) {
           const v=axis==='x'?'vx':'vy';
           const old=b[axis];
           b[axis]+=b[v]*scale*dt/steps;
-          if(this.grid[Math.floor(b.y/WORLD.tile)]?.[Math.floor(b.x/WORLD.tile)]!==0) {
+          const hitCol=Math.floor(b.x/WORLD.tile), hitRow=Math.floor(b.y/WORLD.tile);
+          if(this.grid[hitRow]?.[hitCol]!==0) {
+            if(hitCol>=0 && hitCol<WORLD.columns && hitRow>=0 && hitRow<WORLD.rows) {
+              const hitIdx=hitRow*WORLD.columns+hitCol;
+              if(b.contact!==hitIdx) {
+                b.contact=hitIdx;
+                this.damageVoidFromHostile(hitCol, hitRow, SHOTS[0].damage);
+              }
+            }
             b[axis]=old;
             b[v]*=-1;
           }
         }
         const i=Math.floor(b.y/WORLD.tile)*WORLD.columns+Math.floor(b.x/WORLD.tile);
+        if(this.health[i]===0) b.contact=-1;
         const ally=this.friendlyAt(i);
-        if(ally) { b.life=0; this.damageAlly(ally); }
-        else for(const ball of this.balls) {
-          if((ball.x-b.x)**2+(ball.y-b.y)**2<=36) { this.intercept(b); break; }
+        const rivalHit=!ally && this.rivalAt(i);
+        if(ally) {
+          b.life=0;
+          this.damageAlly(this.guardingAllyWall(i) || ally);
+        } else if(rivalHit) {
+          b.life=0;
+          const guarded=this.guardingWall(i) || rivalHit;
+          this.damageEnemy(guarded.index, 8);
+        } else {
+          this.collidePlayerBall(b);
         }
       }
     }
+    this.clearPlayerBallGrid();
     this.hostiles=this.hostiles.filter(b=>b.life>0);
   }
 
@@ -1249,6 +1439,7 @@ class MineWorld {
       rival:rv.base ? {
         base:pack(rv.base), blocks:Math.floor(rv.blocks), charge:Math.floor(rv.charge*2)/2,
         cleared:rv.cleared, reboot:Math.max(0,rv.rebootUntil-this.time), raids:rv.raidsDefeated,
+        points:rv.points, spent:rv.skillSpent, vaulted:rv.vaultedGold, ranks:{...rv.ranks},
         fields:Array.from(rv.fields.values(),pack),
         turrets:Array.from(rv.turrets.values(),t=>[...pack(t),t.cadence,t.power,!!t.repair,t.mode]),
       } : null,
@@ -1273,7 +1464,11 @@ class MineWorld {
       if(typeof rv!=='object' || !valid(rv.base,100,20000) ||
         !Number.isSafeInteger(rv.blocks) || rv.blocks<0 || !Number.isFinite(rv.charge) || rv.charge<0 ||
         !Number.isSafeInteger(rv.cleared) || rv.cleared<0 || !Number.isFinite(rv.reboot) || rv.reboot<0 ||
-        !Array.isArray(rv.fields) || !rv.fields.every(t=>valid(t,25,20000)) ||
+        (rv.points!==undefined && (!Number.isSafeInteger(rv.points) || rv.points<0)) ||
+        (rv.spent!==undefined && (!Number.isSafeInteger(rv.spent) || rv.spent<0)) ||
+        (rv.vaulted!==undefined && (!Number.isSafeInteger(rv.vaulted) || rv.vaulted<0)) ||
+        (rv.ranks!==undefined && !validRanks(rv.ranks, true)) ||
+        !Array.isArray(rv.fields) || !rv.fields.every(t=>valid(t,25,25000)) ||
         !Array.isArray(rv.turrets) || !rv.turrets.every(t=>valid(t,40,10000) && t.length===7 &&
           [0,1,2,3].includes(t[6]) && typeof t[5]==='boolean' &&
           t.slice(3,5).every((n,k)=>Number.isInteger(n)&&n>=0&&n<=(k?TURRET_LIMITS.power:TURRET_LIMITS.cadence)))) return false;
@@ -1338,27 +1533,35 @@ class MineWorld {
       this.enemies.set(i,{...this.structure(i,targetMax),hp:clamp(row[1]/maxHp*targetMax,1,targetMax),buried,angle,nextShot,
         fortifyAt:Math.min(fortifyAt,ENEMY_SHIELD_INTERVAL-1.5)});
     }
-    this.hostiles=d.shots.map(([x,y,vx,vy,life])=>({x,y,vx,vy,life}));
+    this.hostiles=d.shots.map(([x,y,vx,vy,life])=>({x,y,vx,vy,life,contact:-1}));
     if(d.rival?.base) {
       const rv=this.rival;
       rv.base=unpack(d.rival.base,HOME_BASE_HP);
       rv.blocks=d.rival.blocks;
       rv.charge=d.rival.charge;
       rv.cleared=d.rival.cleared;
+      rv.points=d.rival.points||0;
+      rv.skillSpent=d.rival.spent||0;
+      rv.vaultedGold=d.rival.vaulted||0;
+      if(d.rival.ranks) {
+        rv.ranks=Object.fromEntries(Object.keys(emptyRanks()).map(id=>[id, d.rival.ranks[id]??0]));
+      }
+      rv.stats=computeSkillModifiers(rv.ranks);
       rv.rebootUntil=this.time+(d.rival.reboot||0);
       rv.raidsDefeated=d.rival.raids||0;
-      for(const f of d.rival.fields) rv.fields.set(f[0],unpack(f,WALL_HP));
+      rv.cursor={x:rv.base.x, y:rv.base.y, index:rv.base.index};
+      for(const f of d.rival.fields) rv.fields.set(f[0],{...unpack(f,WALL_HP),appliedScale:rv.stats.defense.shieldHpScale});
       for(const row of d.rival.turrets) {
         rv.turrets.set(row[0],{
           ...unpack(row,TURRET_BASE_HP), cadence:row[3]??0, power:row[4]??0, repair:row[5]??false, mode:row[6]??0,
-          angle:row[0]*TURRET_SWEEP%(Math.PI*2), nextShot:row[5]?this.time+1:this.time,
+          angle:row[0]*TURRET_SWEEP%(Math.PI*2), nextShot:row[5]?this.time+1:this.time, volleys:0,
         });
       }
+      this.refreshRivalCavern(true);
     }
   }
 
-  deployRivalBase() {
-    if(!this.homeBase || this.rival.base) return;
+  chooseRivalBaseIndex() {
     const {columns,rows}=WORLD;
     const hx=this.homeBase.index%columns, hy=Math.floor(this.homeBase.index/columns);
     let rx=clamp(columns-1-hx, 30, columns-31);
@@ -1381,25 +1584,102 @@ class MineWorld {
         if(clear) { chosenX=cx; chosenY=cy; break outer; }
       }
     }
-    const center=chosenY*columns+chosenX;
+    return chosenY*columns+chosenX;
+  }
+
+  openRivalPocket() {
     const rv=this.rival;
-    rv.base=this.structure(center, HOME_BASE_HP);
-    rv.blocks=75;
-    rv.charge=30;
-    rv.aim=Math.atan2(this.homeBase.y-rv.base.y, this.homeBase.x-rv.base.x);
-    for(let y=chosenY-1;y<=chosenY+1;y++) for(let x=chosenX-1;x<=chosenX+1;x++) {
+    if(!rv.base) return;
+    const {columns,rows}=WORLD;
+    const cx=rv.base.index%columns, cy=Math.floor(rv.base.index/columns);
+    const left=clamp(cx-1,0,columns-3), top=clamp(cy-1,0,rows-3);
+    for(let y=top;y<top+3;y++) for(let x=left;x<left+3;x++) {
       const i=y*columns+x;
       if(this.enemies.delete(i)) this.deployedEnemies--;
-      if(this.health[i] && !this.treasures.has(i) && !this.relicFor[i]) {
-        this.health[i]=0;
-        this.cleared++;
-        rv.cleared++;
-        this.onEvent('hit',{col:x,row:y,health:0,maxHealth:this.maxHealth[i],treasure:false,goldValue:0,mode:0});
+      if(this.health[i]) this.mineRivalTile(null, x, y, 0, this.health[i]/HP_UNITS);
+      rv.cavern.add(i);
+    }
+    rv.cursor={x:rv.base.x, y:rv.base.y, index:rv.base.index};
+    rv.holdSince=this.time;
+    this.refreshRivalCavern(true);
+  }
+
+  deployRivalBase() {
+    if(!this.homeBase || this.rival.base) return;
+    const center=this.chooseRivalBaseIndex();
+    const rv=this.rival;
+    const maxHp=Math.round((HOME_BASE_HP+rv.stats.defense.baseHpBonus)*rv.stats.defense.structureScale);
+    rv.base=this.structure(center, maxHp);
+    rv.aim=Math.atan2(this.homeBase.y-rv.base.y, this.homeBase.x-rv.base.x);
+    this.openRivalPocket();
+    this.secureHomeBase();
+    this.onEvent('defense',{kind:'rival-deploy',index:center});
+  }
+
+  syncRivalStructureStats() {
+    const rv=this.rival;
+    if(!rv?.base) return;
+    const d=rv.stats.defense;
+    const targetMax=Math.round((HOME_BASE_HP+d.baseHpBonus)*d.structureScale);
+    if(targetMax!==rv.base.maxHp) {
+      const ratio=rv.base.maxHp ? rv.base.hp/rv.base.maxHp : 1;
+      rv.base.baseHp=HOME_BASE_HP+d.baseHpBonus;
+      rv.base.maxHp=targetMax;
+      rv.base.hp=clamp(Math.round(ratio*targetMax),1,targetMax);
+    }
+    for(const field of rv.fields.values()) {
+      const tier=clamp(Math.round((field.maxHp/(field.appliedScale||1)-WALL_HP)/WALL_STEP),0,5);
+      const nextBase=Math.round(WALL_HP*d.shieldHpScale);
+      const nextMax=Math.round((WALL_HP+tier*WALL_STEP)*d.shieldHpScale);
+      const ratio=field.maxHp ? field.hp/field.maxHp : 1;
+      field.appliedScale=d.shieldHpScale;
+      field.baseHp=nextBase;
+      field.maxHp=nextMax;
+      field.hp=clamp(Math.round(ratio*nextMax),1,nextMax);
+    }
+    for(const turret of rv.turrets.values()) {
+      const nextMax=Math.round(TURRET_BASE_HP*d.structureScale);
+      if(nextMax!==turret.maxHp) {
+        const ratio=turret.maxHp ? turret.hp/turret.maxHp : 1;
+        turret.baseHp=nextMax;
+        turret.maxHp=nextMax;
+        turret.hp=clamp(Math.round(ratio*nextMax),1,nextMax);
       }
     }
-    this.secureHomeBase();
-    this.buildRivalStructures();
-    this.onEvent('defense',{kind:'rival-deploy',index:center});
+    rv.auraLinks=null;
+  }
+
+  spendRivalSkills() {
+    const rv=this.rival;
+    if(rv.points<=0) return;
+    let bought=false;
+    for(let guard=0; guard<32 && rv.points>0; guard++) {
+      let picked=null;
+      for(const id of RIVAL_BUILD_ORDER) {
+        if(SKILLS_BY_ID[id] && skillCost(id, rv.ranks, rv.points).available) { picked=id; break; }
+      }
+      if(!picked) {
+        for(const node of SKILL_NODES) {
+          if(node.id!=='golden_jackpot' && skillCost(node.id, rv.ranks, rv.points).available) { picked=node.id; break; }
+        }
+      }
+      if(!picked) break;
+      const {count, spent}=affordableRanks(SKILLS_BY_ID[picked], rv.ranks[picked], rv.points, false);
+      if(!count) break;
+      rv.points-=spent;
+      rv.skillSpent+=spent;
+      rv.ranks[picked]+=count;
+      bought=true;
+    }
+    if(!bought) return;
+    const prev=rv.stats;
+    rv.stats=computeSkillModifiers(rv.ranks);
+    for(const ball of [...rv.balls, ...rv.pendingBalls]) {
+      const ratio=this.speedFor(rv.stats, ball.mode, ball.mini)/this.speedFor(prev, ball.mode, ball.mini);
+      ball.vx*=ratio;
+      ball.vy*=ratio;
+    }
+    this.syncRivalStructureStats();
   }
 
   canRivalBuildAt(index) {
@@ -1408,33 +1688,215 @@ class MineWorld {
       this.specialType[index]!==TILE_TYPE.PRISM;
   }
 
-  findRivalBuildSpot(minDist, maxDist, preferLinked, biasTowardPlayer) {
+  rivalFortifyCost(i) {
     const rv=this.rival;
-    if(!rv.base) return -1;
+    const wall=rv.fields.get(i);
+    if(!wall) return this.rivalAt(i) ? 10 : this.rivalFieldCost;
+    if(wall.maxHp>=2*wall.baseHp) return 10;
+    const step=Math.max(1, Math.round(WALL_STEP*(wall.appliedScale||1)));
+    return 10*(1+clamp(Math.round((wall.maxHp-wall.baseHp)/step),0,4));
+  }
+
+  fortifyRival(i) {
+    const rv=this.rival;
+    if(!rv.base || !Number.isInteger(i) || i<0 || i>=CELL_COUNT || this.health[i]) return false;
+    const ally=this.rivalAt(i);
+    const otherHostile=this.enemies.get(i) && !this.enemies.get(i).buried || this.barriers.has(i);
+    if(this.friendlyAt(i) || otherHostile || (!ally && this.specialType[i]===TILE_TYPE.PRISM)) return false;
+    const cost=this.rivalFortifyCost(i);
+    if(ally && ally.hp>=ally.maxHp && ally.maxHp>=2*ally.baseHp) return false;
+    if(rv.blocks<cost) return false;
+    rv.blocks-=cost;
+    const d=rv.stats.defense;
+    if(ally) {
+      const isField=rv.fields.has(i);
+      const scale=isField ? WALL_SCALE*(ally.appliedScale||d.shieldHpScale) : 1;
+      if(isField) ally.maxHp=Math.min(2*ally.baseHp, ally.maxHp+Math.round(5*scale));
+      else ally.maxHp=Math.min(2*ally.baseHp, ally.maxHp+20);
+      ally.hp=Math.min(ally.maxHp, ally.hp+Math.round(d.repair*(isField?WALL_SCALE/3:1)));
+    } else {
+      const base=Math.round(WALL_HP*d.shieldHpScale);
+      rv.fields.set(i,{...this.structure(i,base),appliedScale:d.shieldHpScale});
+      rv.links=rv.auraLinks=null;
+    }
+    return true;
+  }
+
+  moveRivalShield(from, to) {
+    const rv=this.rival;
+    const shield=rv.fields.get(from);
+    if(!shield || !this.canRivalBuildAt(to)) return false;
+    const {x,y}=this.structure(to, shield.baseHp);
+    Object.assign(shield,{index:to,x,y});
+    rv.fields.delete(from);
+    rv.fields.set(to,shield);
+    rv.links=rv.auraLinks=null;
+    return true;
+  }
+
+  placeRivalTurret(index, repair = false) {
+    const rv=this.rival;
+    if(!rv.base || !this.canRivalBuildAt(index)) return false;
+    if(!repair && this.rivalCombatTurretCount >= this.rivalTurretLimit) return false;
+    const cost=repair ? REPAIR_COST : this.rivalTurretBuildCost;
+    if(rv.blocks < cost) return false;
+    rv.blocks-=cost;
+    const maxHp=Math.round(TURRET_BASE_HP*rv.stats.defense.structureScale);
+    rv.turrets.set(index,{
+      ...this.structure(index,maxHp), cadence:0, power:0, repair, mode:0,
+      angle:index*TURRET_SWEEP%(Math.PI*2), nextShot:repair?this.time+1:this.time, volleys:0,
+    });
+    rv.links=rv.auraLinks=null;
+    return true;
+  }
+
+  refreshRivalCavern(force = false) {
+    const rv=this.rival;
+    if(!rv.base) return;
+    if(!force && this.time < rv.nextScan && rv.cavern.size) return;
+    rv.nextScan=this.time+.45;
     const {columns,rows}=WORLD;
+    const visited=new Set([rv.base.index]);
+    const queue=[rv.base.index];
+    const frontier=[];
+    for(let head=0; head<queue.length && visited.size<14000; head++) {
+      const idx=queue[head];
+      const x=idx%columns, y=Math.floor(idx/columns);
+      let nearRock=0, nearThreat=false;
+      for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]) {
+        const nx=x+dx, ny=y+dy;
+        if(nx<0 || nx>=columns || ny<0 || ny>=rows) continue;
+        const ni=ny*columns+nx;
+        if(this.health[ni]) {
+          nearRock++;
+        } else {
+          if(this.friendlyAt(ni) || this.activeEnemies.has(ni) || this.barriers.has(ni)) nearThreat=true;
+          if(!visited.has(ni) && !this.friendlyAt(ni)) {
+            visited.add(ni);
+            queue.push(ni);
+          }
+        }
+      }
+      if((nearRock>0 || nearThreat) && !this.friendlyAt(idx)) frontier.push(idx);
+    }
+    rv.cavern=visited;
+    rv.frontier=frontier;
+  }
+
+  touchesRivalLink(index) {
+    const {columns,rows}=WORLD;
+    const x=index%columns, y=Math.floor(index/columns);
+    const links=this.ensureRivalLinks();
+    return (x>0 && links.has(index-1)) || (x<columns-1 && links.has(index+1)) ||
+      (y>0 && links.has(index-columns)) || (y<rows-1 && links.has(index+columns));
+  }
+
+  scoreRivalTurretSpot(i, repair = false) {
+    const rv=this.rival;
+    const {columns,rows}=WORLD;
+    const x=i%columns, y=Math.floor(i/columns);
     const bx=rv.base.index%columns, by=Math.floor(rv.base.index/columns);
+    const dist=Math.hypot(x-bx, y-by);
+    const linked=this.touchesRivalLink(i);
+    if(repair) {
+      let score=linked ? 16 : -8;
+      for(const [dx,dy] of NEIGHBORS) {
+        const nx=x+dx, ny=y+dy;
+        if(nx<0 || nx>=columns || ny<0 || ny>=rows) continue;
+        const cell=ny*columns+nx;
+        if(cell===rv.base.index) score+=7;
+        else if(rv.turrets.has(cell)) score+=rv.turrets.get(cell).repair ? 9 : 5;
+        else if(rv.fields.has(cell)) score+=3;
+      }
+      return score - dist*.6;
+    }
     const dirX=this.homeBase ? this.homeBase.x-rv.base.x : 1;
     const dirY=this.homeBase ? this.homeBase.y-rv.base.y : 0;
     const dirLen=Math.hypot(dirX,dirY)||1;
+    const align=dist>0 ? ((x-bx)*dirX+(y-by)*dirY)/(dist*dirLen) : 0;
+    let rockNear=0, crowding=0, shieldGuard=0;
+    for(const [dx,dy] of NEIGHBORS) {
+      const nx=x+dx, ny=y+dy;
+      if(nx<0 || nx>=columns || ny<0 || ny>=rows) continue;
+      const cell=ny*columns+nx;
+      if(this.health[cell]) rockNear++;
+      if(rv.turrets.has(cell)) crowding++;
+      if(rv.fields.has(cell)) shieldGuard++;
+    }
+    for(const [dx,dy,d2] of WALL_OFFSETS) {
+      if(d2>25) break;
+      if(this.grid[y+dy]?.[x+dx]) rockNear+=.35;
+    }
+    return (linked ? 22 : -6) + align*5 + Math.min(8, rockNear) + shieldGuard*2 - crowding*5 - Math.abs(dist-Math.min(12, 2+this.rivalCombatTurretCount*1.2));
+  }
+
+  scoreRivalShieldSpot(i) {
+    const rv=this.rival;
+    const {columns,rows}=WORLD;
+    const x=i%columns, y=Math.floor(i/columns);
+    const bx=rv.base.index%columns, by=Math.floor(rv.base.index/columns);
+    const dist=Math.hypot(x-bx, y-by);
+    const linked=this.touchesRivalLink(i);
+    if(!linked && rv.fields.size>0) return -Infinity;
+    const dirX=this.homeBase ? this.homeBase.x-rv.base.x : 1;
+    const dirY=this.homeBase ? this.homeBase.y-rv.base.y : 0;
+    const dirLen=Math.hypot(dirX,dirY)||1;
+    const align=dist>0 ? ((x-bx)*dirX+(y-by)*dirY)/(dist*dirLen) : 0;
+    let guardsCoreOrTurret=0, adjShields=0, openNeighbors=0;
+    for(const [dx,dy] of NEIGHBORS) {
+      const nx=x+dx, ny=y+dy;
+      if(nx<0 || nx>=columns || ny<0 || ny>=rows) continue;
+      const cell=ny*columns+nx;
+      if(!this.health[cell] && !this.rivalAt(cell)) openNeighbors++;
+      if(cell===rv.base.index) guardsCoreOrTurret+=6;
+      else if(rv.turrets.has(cell)) guardsCoreOrTurret+=rv.turrets.get(cell).repair ? 5 : 4.5;
+      else if(rv.fields.has(cell)) adjShields++;
+    }
+    // Never choke the last open launch tile in tiny early pockets.
+    if(openNeighbors===0 && rv.cavern.size<20) return -Infinity;
+    let spokeBonus=0;
+    if(rv.cursor && dist>3) {
+      const cx=rv.cursor.index%columns, cy=Math.floor(rv.cursor.index/columns);
+      const curDist=Math.hypot(cx-bx, cy-by);
+      if(curDist>7 && !this.isRivalDropOff(rv.cursor.index)) {
+        const toCursor=Math.hypot(cx-x, cy-y);
+        spokeBonus=Math.max(0, 10 - toCursor*.7);
+      }
+    }
+    const ringBonus=dist>=1.4 && dist<=3.2 ? 9 : dist>3.2 && dist<=6.5 ? 6 : 2;
+    return 20 + guardsCoreOrTurret + align*7 + ringBonus + spokeBonus - Math.max(0, adjShields-3)*3.5;
+  }
+
+  bestRivalCandidate(maxRadius, scorer) {
+    const rv=this.rival;
+    const {columns,rows}=WORLD;
+    const bx=rv.base.index%columns, by=Math.floor(rv.base.index/columns);
     let best=-1, bestScore=-Infinity;
-    for(let dy=-maxDist;dy<=maxDist;dy++) {
+    const scanPool=rv.cavern.size && rv.cavern.size <= (2*maxRadius+1)**2
+      ? rv.cavern
+      : null;
+    if(scanPool) {
+      for(const i of scanPool) {
+        if(!this.canRivalBuildAt(i)) continue;
+        const x=i%columns, y=Math.floor(i/columns);
+        if(Math.hypot(x-bx, y-by) > maxRadius) continue;
+        const s=scorer(i);
+        if(s>bestScore) { bestScore=s; best=i; }
+      }
+      return best;
+    }
+    for(let dy=-maxRadius; dy<=maxRadius; dy++) {
       const y=by+dy;
       if(y<1 || y>=rows-1) continue;
-      for(let dx=-maxDist;dx<=maxDist;dx++) {
-        const dist=Math.hypot(dx,dy);
-        if(dist<minDist || dist>maxDist) continue;
+      for(let dx=-maxRadius; dx<=maxRadius; dx++) {
+        if(dx*dx+dy*dy > maxRadius*maxRadius) continue;
         const x=bx+dx;
         if(x<1 || x>=columns-1) continue;
         const i=y*columns+x;
+        if(rv.cavern.size && !rv.cavern.has(i)) continue;
         if(!this.canRivalBuildAt(i)) continue;
-        const touchesLink=(x>0 && this.isRivalDropOff(i-1)) || (x<columns-1 && this.isRivalDropOff(i+1)) ||
-          (y>0 && this.isRivalDropOff(i-columns)) || (y<rows-1 && this.isRivalDropOff(i+columns));
-        let rockNeighbors=0;
-        for(const [nx,ny] of NEIGHBORS) if(this.grid[y+ny]?.[x+nx]) rockNeighbors++;
-        const align=((dx*dirX+dy*dirY)/(dist*dirLen));
-        const score=(preferLinked && touchesLink ? 14 : 0) +
-          (biasTowardPlayer ? align*6 : rockNeighbors*1.2) - Math.abs(dist-(minDist+maxDist)*.5);
-        if(score>bestScore) { bestScore=score; best=i; }
+        const s=scorer(i);
+        if(s>bestScore) { bestScore=s; best=i; }
       }
     }
     return best;
@@ -1443,303 +1905,933 @@ class MineWorld {
   buildRivalStructures() {
     const rv=this.rival;
     if(!rv.base || this.time<rv.rebootUntil) return;
-    if(rv.base.hp < rv.base.maxHp*.75 && rv.blocks>=10) {
-      rv.blocks-=10;
-      rv.base.hp=Math.min(rv.base.maxHp, rv.base.hp+35);
-    }
-    for(const shield of rv.fields.values()) {
-      if(shield.hp < shield.maxHp*.6 && rv.blocks>=10) {
-        const tier=clamp(Math.floor((shield.maxHp-shield.baseHp)/WALL_STEP),0,4);
-        const cost=shield.maxHp>=2*shield.baseHp ? 10 : 10*(1+tier);
-        if(rv.blocks>=cost) {
-          rv.blocks-=cost;
-          shield.maxHp=Math.min(2*shield.baseHp, shield.maxHp+WALL_STEP);
-          shield.hp=Math.min(shield.maxHp, shield.hp+WALL_STEP*1.5);
-          return;
+    this.spendRivalSkills();
+    this.refreshRivalCavern();
+
+    for(let step=0; step<4; step++) {
+      let acted=false;
+      // 1. Emergency triage repairs on Core, Turrets, and breached front-line Force Fields.
+      if(rv.base.hp < rv.base.maxHp*.82 && rv.blocks>=10) {
+        if(this.fortifyRival(rv.base.index)) { acted=true; continue; }
+      }
+      let damagedTurret=null;
+      for(const t of rv.turrets.values()) {
+        if(t.hp < t.maxHp*.78 && (!damagedTurret || t.hp/t.maxHp < damagedTurret.hp/damagedTurret.maxHp)) damagedTurret=t;
+      }
+      if(damagedTurret && rv.blocks>=10 && this.fortifyRival(damagedTurret.index)) { acted=true; continue; }
+
+      let damagedShield=null;
+      for(const s of rv.fields.values()) {
+        if(s.hp < s.maxHp*.68 && (!damagedShield || s.hp/s.maxHp < damagedShield.hp/damagedShield.maxHp)) damagedShield=s;
+      }
+      if(damagedShield && rv.blocks>=this.rivalFortifyCost(damagedShield.index)) {
+        if(this.fortifyRival(damagedShield.index)) { acted=true; continue; }
+      }
+
+      const combatCount=this.rivalCombatTurretCount;
+      const turretLimit=this.rivalTurretLimit;
+      const tCost=this.rivalTurretBuildCost;
+
+      // 2. Weapon specialization spends Charge independently of Block construction.
+      if(combatCount>=2 && rv.charge>=TURRET_SWITCH_COST) {
+        const pulseTurrets=[...rv.turrets.values()].filter(t=>!t.repair && t.mode===0);
+        const keepPulse=Math.max(1, Math.floor(combatCount*.35));
+        if(pulseTurrets.length > keepPulse) {
+          const counts=[0,0,0,0];
+          for(const t of rv.turrets.values()) if(!t.repair) counts[t.mode]++;
+          // Maintain balanced Tachyon (3), Nova (1), and Phase (2) battery mix.
+          const order=[3, 1, 2].sort((a,b)=>counts[a]-counts[b]);
+          rv.charge-=TURRET_SWITCH_COST;
+          pulseTurrets[0].mode=order[0];
         }
       }
-    }
-    const combatCount=this.rivalCombatTurretCount;
-    if(rv.charge >= TURRET_SWITCH_COST + 25 && combatCount >= 2) {
-      const pulseTurrets=[...rv.turrets.values()].filter(t=>!t.repair && t.mode===0);
-      if(pulseTurrets.length > Math.ceil(combatCount*.4)) {
-        const pick=pulseTurrets[0];
-        const specialModes=[3, 1, 2];
-        const nextMode=specialModes[(combatCount + rv.turrets.size) % specialModes.length];
-        rv.charge-=TURRET_SWITCH_COST;
-        pick.mode=nextMode;
+
+      // 3. Aggressive Combat Turret slot expansion (1..10 slots, identical player limit).
+      if(combatCount < turretLimit && rv.blocks >= tCost) {
+        const spot=this.bestRivalCandidate(18, i=>this.scoreRivalTurretSpot(i, false));
+        if(spot>=0 && this.placeRivalTurret(spot, false)) { acted=true; continue; }
       }
-    }
-    const desiredFields=6 + combatCount*3;
-    if(rv.fields.size < Math.min(desiredFields, combatCount*2) && rv.blocks >= this.rivalFieldCost) {
-      const spot=this.findRivalBuildSpot(2, 8, rv.fields.size%2===0, true);
-      if(spot>=0) {
-        rv.blocks-=this.rivalFieldCost;
-        rv.fields.set(spot,this.structure(spot,WALL_HP));
-        rv.links=null;
+      // Save blocks when a combat turret slot is open and we're close to affording it.
+      const savingForFirstTurret=combatCount===0 && turretLimit>=1 && rv.cavern.size>=4;
+      const savingForNextTurret=combatCount < turretLimit && rv.blocks >= Math.ceil(tCost*.45) && rv.fields.size >= combatCount*2;
+      if(savingForFirstTurret || savingForNextTurret) break;
+
+      // 4. Minimum inner Force Field perimeter before expensive med-bays/upgrades.
+      const minBastion=Math.min(6 + combatCount*2, Math.max(0, rv.cavern.size-3));
+      if(rv.fields.size < minBastion && rv.blocks >= this.rivalFieldCost) {
+        const spot=this.bestRivalCandidate(14, i=>this.scoreRivalShieldSpot(i));
+        if(spot>=0 && this.fortifyRival(spot)) { acted=true; continue; }
       }
-    }
-    let repairCount=0;
-    for(const t of rv.turrets.values()) if(t.repair) repairCount++;
-    if(combatCount>=2 && repairCount<Math.min(3,Math.floor(combatCount/2)) && rv.blocks>=REPAIR_COST) {
-      const spot=this.findRivalBuildSpot(1, 3, true, false);
-      if(spot>=0) {
-        rv.blocks-=REPAIR_COST;
-        rv.turrets.set(spot,{
-          ...this.structure(spot,TURRET_BASE_HP), cadence:0, power:0, repair:true, mode:0,
-          angle:0, nextShot:this.time+1,
-        });
-        rv.links=null;
-        return;
-      }
-    }
-    if(combatCount < this.rivalTurretLimit && rv.blocks >= TURRET_BASE_COST) {
-      const spot=this.findRivalBuildSpot(1, 10, true, false);
-      if(spot>=0) {
-        rv.blocks-=TURRET_BASE_COST;
-        rv.turrets.set(spot,{
-          ...this.structure(spot,TURRET_BASE_HP), cadence:0, power:0, repair:false, mode:0,
-          angle:spot*TURRET_SWEEP%(Math.PI*2), nextShot:this.time+.2, volleys:0,
-        });
-        rv.links=null;
-        return;
-      }
-    }
-    const fCost=this.rivalFieldCost;
-    if(rv.fields.size < desiredFields && rv.blocks >= fCost) {
-      const spot=this.findRivalBuildSpot(2, 8, rv.fields.size%2===0, true);
-      if(spot>=0) {
-        rv.blocks-=fCost;
-        rv.fields.set(spot,this.structure(spot,WALL_HP));
-        rv.links=null;
-        return;
-      }
-    }
-    for(const t of rv.turrets.values()) {
-      if(t.repair) continue;
-      const key=t.power < Math.min(TURRET_LIMITS.power, Math.floor(t.cadence/2)+1) ? 'power' : 'cadence';
-      if(t[key] < TURRET_LIMITS[key]) {
-        const cost=25*(1+t[key]);
-        if(rv.blocks >= cost + 30) {
-          rv.blocks-=cost;
-          t[key]++;
-          return;
+
+      // 5. Cross-healing Repair Turret med-bays (120 Blocks, no combat slot needed).
+      let repairCount=0;
+      for(const t of rv.turrets.values()) if(t.repair) repairCount++;
+      const desiredRepairs=combatCount>=1 && (combatCount>=2 || rv.fields.size>=5)
+        ? Math.min(4, Math.max(1, Math.floor((combatCount+1)/2))) : 0;
+      if(repairCount < desiredRepairs) {
+        if(rv.blocks >= REPAIR_COST) {
+          const spot=this.bestRivalCandidate(8, i=>this.scoreRivalTurretSpot(i, true));
+          if(spot>=0 && this.placeRivalTurret(spot, true)) { acted=true; continue; }
+        } else if(rv.blocks >= REPAIR_COST*.55 && rv.fields.size >= 4) {
+          break;
         }
       }
-    }
-    for(const shield of rv.fields.values()) {
-      if(shield.maxHp < 2*shield.baseHp) {
-        const tier=clamp(Math.floor((shield.maxHp-shield.baseHp)/WALL_STEP),0,4);
-        const cost=10*(1+tier);
-        if(rv.blocks >= cost + 50) {
-          rv.blocks-=cost;
-          shield.maxHp=Math.min(2*shield.baseHp, shield.maxHp+WALL_STEP);
-          shield.hp=Math.min(shield.maxHp, shield.hp+WALL_STEP);
-          return;
+
+      // 6. Interleave Combat Turret Power/Cadence upgrades, LV 1-5 Shield Fortification,
+      // and outer Fortress Bastion / Cargo Spoke expansion based on cost efficiency.
+      let bestTurret=null, bestKey=null, bestTurretCost=Infinity;
+      for(const t of rv.turrets.values()) {
+        if(t.repair) continue;
+        const key=t.power < Math.min(TURRET_LIMITS.power, Math.floor(t.cadence/2)+1) ? 'power' : 'cadence';
+        if(t[key] < TURRET_LIMITS[key]) {
+          const c=25*(1+t[key]);
+          if(c < bestTurretCost) { bestTurretCost=c; bestTurret=t; bestKey=key; }
         }
       }
+
+      let bestShield=null, bestShieldScore=-Infinity, bestShieldCost=Infinity;
+      for(const s of rv.fields.values()) {
+        if(s.maxHp >= 2*s.baseHp) continue;
+        const c=this.rivalFortifyCost(s.index);
+        if(rv.blocks < c) continue;
+        const sx=s.index%WORLD.columns, sy=Math.floor(s.index/WORLD.columns);
+        let guardWeight=0;
+        for(const [dx,dy] of NEIGHBORS) {
+          const cell=(sy+dy)*WORLD.columns+(sx+dx);
+          if(cell===rv.base.index || rv.turrets.has(cell)) guardWeight+=4;
+        }
+        const score=guardWeight - c*.2;
+        if(score > bestShieldScore) { bestShieldScore=score; bestShield=s; bestShieldCost=c; }
+      }
+
+      if(bestShield && bestShieldCost <= this.rivalFieldCost && this.fortifyRival(bestShield.index)) {
+        acted=true;
+        continue;
+      }
+      if(bestTurret && rv.blocks >= bestTurretCost && bestTurretCost <= this.rivalFieldCost + 10) {
+        rv.blocks-=bestTurretCost;
+        bestTurret[bestKey]++;
+        acted=true;
+        continue;
+      }
+
+      const desiredFields=Math.min(48, 8 + combatCount*4);
+      if(rv.fields.size < desiredFields && rv.blocks >= this.rivalFieldCost) {
+        const spot=this.bestRivalCandidate(20, i=>this.scoreRivalShieldSpot(i));
+        if(spot>=0 && this.fortifyRival(spot)) { acted=true; continue; }
+      }
+
+      if(bestTurret && rv.blocks >= bestTurretCost) {
+        rv.blocks-=bestTurretCost;
+        bestTurret[bestKey]++;
+        acted=true;
+        continue;
+      }
+      if(bestShield && this.fortifyRival(bestShield.index)) {
+        acted=true;
+        continue;
+      }
+
+      // 8. Free shield recycling (identical to player's free Move Shield action).
+      if(rv.fields.size >= 14) {
+        let staleShield=-1;
+        for(const s of rv.fields.values()) {
+          const sx=s.index%WORLD.columns, sy=Math.floor(s.index/WORLD.columns);
+          let useful=false;
+          for(const [dx,dy] of NEIGHBORS) {
+            const nx=sx+dx, ny=sy+dy;
+            if(nx<0 || nx>=WORLD.columns || ny<0 || ny>=WORLD.rows) continue;
+            const cell=ny*WORLD.columns+nx;
+            if(cell===rv.base.index || rv.turrets.has(cell) || this.health[cell] || this.friendlyAt(cell)) { useful=true; break; }
+          }
+          if(!useful) { staleShield=s.index; break; }
+        }
+        if(staleShield>=0) {
+          const spot=this.bestRivalCandidate(16, i=>this.scoreRivalShieldSpot(i));
+          if(spot>=0 && this.scoreRivalShieldSpot(spot) > 26) {
+            this.moveRivalShield(staleShield, spot);
+          }
+        }
+      }
+      if(!acted) break;
     }
   }
 
-  spawnRivalBall(mode, origin, angle, power = 1) {
+  rivalShotCost(mode, hold = 0) {
     const rv=this.rival;
-    if(rv.balls.length >= MAX_RIVAL_BALLS || this.cleared >= CELL_COUNT) return false;
-    const speed=450 * (mode===3 ? 2.6 : 1);
-    rv.balls.push({
+    if(mode===4 && !rv.stats.arsenal.cluster_sub_munitions) return Infinity;
+    if(mode===4) return Math.max(20, SHOTS[4].cost - rv.stats.clusterDiscount);
+    if(mode===1 && rv.freeNova) return 0;
+    if(mode===1 && this.canRivalOvercharge(hold)) return Math.max(25, 50 - rv.stats.clusterDiscount);
+    if(mode===3) return rv.stats.tachyonCost;
+    return mode===1 ? rv.stats.novaCost : mode===2 ? rv.stats.phaseCost : SHOTS[mode]?.cost ?? 0;
+  }
+
+  canRivalOvercharge(hold) {
+    const rv=this.rival;
+    const rank=rv.stats.arsenal.mega_nova_overcharge;
+    const megaCost=Math.max(25, 50 - rv.stats.clusterDiscount);
+    return rank>0 && hold+1e-8>=.8-.1*rank && (rv.freeNova || rv.charge>=megaCost);
+  }
+
+  rivalShotDamage(mode) {
+    const stats=this.rival.stats;
+    return mode===1 ? (14+2*stats.arsenal.thermobaric_payload)*stats.novaDamage :
+      mode===4 ? (8+stats.arsenal.thermobaric_payload)*stats.novaDamage :
+      mode===2 ? SHOTS[2].damage*stats.phaseDamage :
+      mode===3 ? stats.tachyonHP*stats.tachyonDamage : SHOTS[0].damage*stats.pulseDamage;
+  }
+
+  rivalLifeFor(stats, mode, mini) {
+    const explore=Math.floor(this.rival.cleared*20/CELL_COUNT);
+    return mini ? stats.miniLife : stats.lifespan + explore + (mode===3 ? stats.tachyonLife : mode===2 ? stats.phaseLife : 0);
+  }
+
+  makeRivalBall(mode, origin, angle, mini = false) {
+    const rv=this.rival;
+    const speed=Math.min(MAX_KINETIC_SPEED, this.speedFor(rv.stats, mode, mini));
+    return {
       x:clamp(origin.x,0,WORLD.width-.001), y:clamp(origin.y,0,WORLD.height-.001),
       vx:speed*Math.cos(angle), vy:speed*Math.sin(angle),
-      mode, power, life:mode===2 ? 10 : 12, cargoBlocks:0, cargoCharge:0, contact:-1,
-    });
+      mode, mini, cargoBlocks:0, cargoCharge:0, bonusDamage:0, playerSpecial:false,
+      turretPower:1, turretCadence:origin.cadence??0, firstFlight:!mini,
+      life:this.rivalLifeFor(rv.stats, mode, mini),
+      skillAt:0, bounceCount:0, charged:false, kineticStacks:0, pinball:0,
+      juggernaut:false, shard:false, contact:-1, damageRemainder:0,
+      trail:new Float32Array(16), trailCount:0, trailHead:0,
+    };
+  }
+
+  queueRivalAutoBall(source, createBall) {
+    const rv=this.rival;
+    if(this.cleared===CELL_COUNT) return false;
+    if(rv.balls.length + rv.pendingBalls.length >= MAX_AUTO_BALLS) {
+      const recipient=source?.life>0 ? source : rv.balls.find(b=>b.life>0) ?? rv.pendingBalls.find(b=>b.life>0);
+      if(recipient) recipient.bonusDamage+=rv.stats.capBonus;
+      return false;
+    }
+    rv.pendingBalls.push(createBall());
     return true;
   }
 
-  mineRivalTile(ball, col, row, damage) {
+  makeRivalShotRoom() {
+    const rv=this.rival;
+    if(rv.balls.length + rv.pendingBalls.length < MAX_TOTAL_BALLS) return;
+    let victim=0, priority=Infinity, life=Infinity;
+    for(let idx=0; idx<rv.balls.length; idx++) {
+      const b=rv.balls[idx];
+      const tier=b.playerSpecial ? 2 : b.mode===0 ? 0 : 1;
+      if(tier<priority || (tier===priority && b.life<life)) {
+        victim=idx; priority=tier; life=b.life;
+      }
+    }
+    this.dropRivalCargo(rv.balls[victim]);
+    rv.balls.splice(victim, 1);
+  }
+
+  collectRival(ball, blocks, charge) {
+    const rv=this.rival;
+    if(!rv.base || !ball || ball.cargoBlocks===undefined) {
+      rv.blocks+=blocks;
+      rv.charge+=charge;
+      return;
+    }
+    ball.cargoBlocks+=blocks;
+    ball.cargoCharge+=charge;
+    rv.pendingBlocks+=blocks;
+    rv.pendingCharge+=charge;
+  }
+
+  dropRivalCargo(ball) {
+    if(!ball || (!ball.cargoBlocks && !ball.cargoCharge)) return;
+    const rv=this.rival;
+    rv.pendingBlocks=Math.max(0, rv.pendingBlocks-ball.cargoBlocks);
+    rv.pendingCharge=Math.max(0, rv.pendingCharge-ball.cargoCharge);
+    const index=this.mergeDrop(this.drops, ball);
+    ball.cargoBlocks=ball.cargoCharge=0;
+    this.onEvent('cargo',{index});
+  }
+
+  bankRivalCargo(ball) {
+    const rv=this.rival;
+    const bonusCharge=Math.round(ball.cargoCharge*rv.stats.deliveryBonus*2)/2;
+    rv.blocks+=ball.cargoBlocks;
+    rv.charge+=ball.cargoCharge+bonusCharge;
+    rv.pendingBlocks=Math.max(0, rv.pendingBlocks-ball.cargoBlocks);
+    rv.pendingCharge=Math.max(0, rv.pendingCharge-ball.cargoCharge);
+    ball.cargoBlocks=ball.cargoCharge=0;
+  }
+
+  transferRivalCargo(ball, index) {
+    const rv=this.rival;
+    if(!rv.base) return;
+    const vacuum=rv.stats.cargoVacuum;
+    if(this.drops.size) {
+      if(vacuum>0) {
+        const cx=index%WORLD.columns, cy=Math.floor(index/WORLD.columns);
+        for(let dy=-vacuum;dy<=vacuum;dy++) {
+          const r=cy+dy;
+          if(r<0 || r>=WORLD.rows) continue;
+          for(let dx=-vacuum;dx<=vacuum;dx++) {
+            const c=cx+dx;
+            if(c<0 || c>=WORLD.columns) continue;
+            const cell=r*WORLD.columns+c;
+            const load=this.drops.get(cell);
+            if(load) {
+              this.drops.delete(cell);
+              ball.cargoBlocks+=load[0];
+              ball.cargoCharge+=load[1];
+              rv.pendingBlocks+=load[0];
+              rv.pendingCharge+=load[1];
+              this.onEvent('cargo',{index:cell});
+            }
+          }
+        }
+      } else {
+        const load=this.drops.get(index);
+        if(load) {
+          this.drops.delete(index);
+          ball.cargoBlocks+=load[0];
+          ball.cargoCharge+=load[1];
+          rv.pendingBlocks+=load[0];
+          rv.pendingCharge+=load[1];
+          this.onEvent('cargo',{index});
+        }
+      }
+    }
+    if((ball.cargoBlocks || ball.cargoCharge) && this.isRivalDropOff(index)) {
+      this.bankRivalCargo(ball);
+    }
+  }
+
+  damageWildOutpostFromRival(index, damage, ball) {
+    const e=this.enemies.get(index);
+    if(e && !e.buried) {
+      const guard=this.guardingWall(index);
+      if(guard && this.barriers.has(guard.index)) return this.damageWildOutpostFromRival(guard.index, damage, ball);
+      e.hp-=damage;
+      if(e.hp<=0) {
+        this.enemies.delete(index);
+        this.activeEnemies.delete(index);
+        this.collectRival(ball, 20, 25+this.rival.stats.battery*2);
+        if(this.roll(.25+this.rival.stats.goldYield)) this.rival.points++;
+      }
+      return true;
+    }
+    const bar=this.barriers.get(index);
+    if(bar) {
+      bar.hp-=damage;
+      if(bar.hp<=0) this.barriers.delete(index);
+      return true;
+    }
+    return false;
+  }
+
+  mineRivalTile(ball, col, row, mode, damage = SHOTS[mode].damage, depth = 0) {
     if(col<0 || col>=WORLD.columns || row<0 || row>=WORLD.rows) return false;
-    const index=row*WORLD.columns+col;
+    let index=row*WORLD.columns+col;
+    const allyGuard=this.guardingAllyWall(index);
+    if(allyGuard) {
+      index=allyGuard.index;
+      col=index%WORLD.columns;
+      row=Math.floor(index/WORLD.columns);
+    }
+    const rv=this.rival;
     const prev=this.health[index];
-    if(!prev) return false;
-    const protectedTile=this.treasures.has(index) || this.relicFor[index]>0;
-    const floor=protectedTile ? 2*HP_UNITS : 0;
+    const playerStruct=!prev && this.friendlyAt(index);
+    const wildStruct=!prev && !playerStruct && ((this.enemies.get(index) && !this.enemies.get(index).buried) || this.barriers.get(index));
+    if(!prev && !playerStruct && !wildStruct) return false;
+
+    const a=rv.stats.arsenal;
+    const nova=mode===1 && depth>=0;
+    if(mode===1 && depth>=0) {
+      damage*=rv.stats.explosion;
+      if(this.specialType[index]===TILE_TYPE.VAULT_WALL) {
+        const bypass=a.reactive_armor_strip ? .25+.1875*(a.reactive_armor_strip-1) : 0;
+        damage*=(.75+.25*bypass)*(nova ? 1+.25*a.concussive_wave : 1);
+      }
+    }
+
+    if(playerStruct) {
+      let siege=damage;
+      if(mode===1) siege*=rv.stats.defense.siegeDamage;
+      if(nova && this.fields.has(index)) siege*=1+.25*a.concussive_wave;
+      if(this.fields.has(index)) siege*=rv.stats.vaultDamage;
+      this.damageAlly(playerStruct, siege);
+      return true;
+    }
+    if(wildStruct) {
+      let siege=damage*(mode===1 ? rv.stats.defense.siegeDamage : 1);
+      return this.damageWildOutpostFromRival(index, siege, ball);
+    }
+
+    // Keep Codex Relic quadrants at 2 HP so the player can always unlock 5/5 Relics.
+    const floor=this.relicFor[index]>0 ? 2*HP_UNITS : 0;
     if(prev <= floor) return true;
-    const dealt=Math.min(prev-floor, Math.max(1, Math.round(damage*HP_UNITS)));
+    const dealt=Math.min(prev-floor, Math.round(damage*HP_UNITS));
+    if(!Number.isFinite(dealt) || dealt<=0) return false;
     const next=this.health[index]=prev-dealt;
+
+    const treasure=!next && this.treasures.has(index);
+    const jackpot=treasure && this.goldValue[index]===2 && (this.seed+index)%7===0;
+    const goldValue=jackpot ? 4 : treasure ? this.goldValue[index]||1 : 0;
+    const type=this.specialType[index];
+
     if(!next) {
       this.cleared++;
-      this.rival.cleared++;
-      const type=this.specialType[index];
-      if(type===TILE_TYPE.NONE && !this.enemies.has(index)) ball.cargoBlocks+=1;
-      if(ball.mode===0) ball.cargoCharge+=1;
-      if(type===TILE_TYPE.CAPACITOR) ball.cargoCharge+=20;
-      else if(type===TILE_TYPE.VOLATILE_MINE) {
-        this.pendingMines.push({index, depth:0, at:this.time});
+      rv.cleared++;
+      if(rv.cavern.size) {
+        if((col>0 && rv.cavern.has(index-1)) || (col<WORLD.columns-1 && rv.cavern.has(index+1)) ||
+           (row>0 && rv.cavern.has(index-WORLD.columns)) || (row<WORLD.rows-1 && rv.cavern.has(index+WORLD.columns))) {
+          rv.cavern.add(index);
+        }
       }
-      if(this.enemies.get(index)?.buried) this.enemies.delete(index);
-      const threshold=this.cleanupStart;
-      if(this.cleared===threshold) this.trackRemaining();
-      else if(this.cleared>threshold) this.remaining.delete(index);
+      const freeShot=mode===0;
+      const yieldBonus=rv.stats.chargeYield;
+      this.collectRival(ball, 0, Number(freeShot) + (this.armored[index] ? rv.stats.battery : 0) +
+        Math.floor(yieldBonus) + Number(this.roll(yieldBonus%1)));
+      const buriedEnemy=this.enemies.get(index);
+      if(!buriedEnemy && type===TILE_TYPE.NONE) {
+        const extraBlocks=Math.floor(rv.stats.blockYield)+Number(this.roll(rv.stats.blockYield%1));
+        this.collectRival(ball, 1+extraBlocks, 0);
+      }
+      if(MILESTONES.has(rv.cleared)) {
+        rv.points+=rv.cleared===CELL_COUNT ? 10 : 2;
+      }
       if(MILESTONES.has(this.cleared)) {
-        const reward=this.cleared===CELL_COUNT?10:2;
+        const reward=this.cleared===CELL_COUNT ? 10 : 2;
         this.points+=reward;
         this.onEvent('milestone',{reward,cleared:this.cleared});
       }
+      if(type===TILE_TYPE.CAPACITOR) {
+        this.collectRival(ball, 0, 20+rv.stats.capacitorBonus);
+      } else if(type===TILE_TYPE.VOLATILE_MINE) {
+        this.pendingMines.push({index, depth:0, at:this.time});
+      }
+      if(treasure) {
+        this.found++;
+        const earned=goldValue + Number(this.roll(rv.stats.goldYield));
+        rv.points+=earned;
+        rv.vaultedGold+=goldValue;
+      }
+      if(ball && this.roll(rv.stats.siphon)) {
+        const center={x:(col+.5)*WORLD.tile, y:(row+.5)*WORLD.tile};
+        this.queueRivalAutoBall(ball, ()=>this.makeRivalBall(0, center, this.randomSeed()*Math.PI*2, false));
+      }
+      const threshold=this.cleanupStart;
+      if(this.cleared===threshold) this.trackRemaining();
+      else if(this.cleared>threshold) this.remaining.delete(index);
+      if(buriedEnemy?.buried) this.revealEnemy(buriedEnemy, mode, null);
     }
-    this.onEvent('hit',{col,row,health:next,maxHealth:this.maxHealth[index],treasure:false,goldValue:0,mode:ball.mode});
+    this.onEvent('hit',{col,row,health:next,maxHealth:this.maxHealth[index],treasure:false,goldValue:0,mode});
     if(this.cleared===CELL_COUNT) this.onEvent('complete');
     return true;
   }
 
-  transferRivalCargo(ball, index) {
-    const load=this.drops.get(index);
-    if(load) {
-      this.drops.delete(index);
-      ball.cargoBlocks+=load[0];
-      ball.cargoCharge+=load[1];
-      this.onEvent('cargo',{index});
+  explodeRival(col, row, ball = null, depth = 0) {
+    const rv=this.rival;
+    const a=rv.stats.arsenal;
+    const primary=!!ball;
+    const scale=ball?.mega ? 2 : 1;
+    const shape=primary ? rv.stats.volatileRank : 0;
+    const base=shape>=6 ? 3 : shape>=2 ? 2 : 1;
+    const doomsday=Number(!!a.doomsday_yield);
+    const innerRadius=base*scale;
+    const radius=innerRadius+doomsday;
+    const cross=shape>=2 && shape<4 ? scale+doomsday : 0;
+    const splash=(7+1.25*a.thermobaric_payload)*rv.stats.novaSplash*(ball?.turretPower||1);
+    for(let y=-radius;y<=radius;y++) for(let x=-radius;x<=radius;x++) {
+      if(primary && !x && !y) continue;
+      const c=col+x, r=row+y;
+      if(this.grid[r]?.[c]===undefined) continue;
+      const i=r*WORLD.columns+c;
+      const hasTarget=this.health[i] || this.friendlyAt(i) || (this.enemies.get(i) && !this.enemies.get(i).buried) || this.barriers.has(i);
+      if(!hasTarget) continue;
+      if(blastGap(x,y,radius,cross)>0) continue;
+      const edge=Math.max(Math.abs(x),Math.abs(y));
+      let damage=splash;
+      if(doomsday && edge===radius) damage*=.3*a.doomsday_yield;
+      else if(edge===innerRadius && (shape%2)) damage+=1.5;
+      this.mineRivalTile(ball, c, r, 1, damage, depth);
     }
-    if((ball.cargoBlocks || ball.cargoCharge) && this.isRivalDropOff(index)) {
-      this.rival.blocks+=ball.cargoBlocks;
-      this.rival.charge+=ball.cargoCharge;
-      ball.cargoBlocks=ball.cargoCharge=0;
+    const needles=a.shrapnel_burst ? 2+2*a.shrapnel_burst : 0;
+    const needleDamage=2+a.shrapnel_burst;
+    for(let j=0;j<needles;j++) {
+      const angle=j*2*Math.PI/needles;
+      for(let d=radius+1; d<=radius+4; d++) {
+        if(this.mineRivalTile(ball, col+Math.round(Math.cos(angle)*d), row+Math.round(Math.sin(angle)*d), 1, needleDamage, depth)) break;
+      }
+    }
+    this.onEvent('nova',{col,row,radius,cross,needles,depth,fragment:ball?.fragment});
+    if(primary && ball.cluster) {
+      ball.cluster=false;
+      const count=a.cluster_sub_munitions ? 4+2*a.cluster_sub_munitions : 8;
+      for(let j=0;j<count;j++) {
+        this.queueRivalAutoBall(ball, ()=>Object.assign(
+          this.makeRivalBall(1, ball, j*Math.PI*2/count, true),
+          {fragment:true}
+        ));
+      }
+      ball.life=0;
+    }
+  }
+
+  impactRival(ball, col, row, verticalFace = Math.abs(ball.vx) >= Math.abs(ball.vy)) {
+    const index=row*WORLD.columns+col;
+    if(ball.contact===index) return false;
+    ball.contact=index;
+    const rv=this.rival;
+    const stats=rv.stats;
+    const playerStruct=!this.health[index] && this.friendlyAt(index);
+    const wildStruct=!this.health[index] && !playerStruct && ((this.enemies.get(index) && !this.enemies.get(index).buried) || this.barriers.get(index));
+    if(!this.health[index] && !playerStruct && !wildStruct) return false;
+
+    ball.firstFlight=false;
+    const blocked=this.fields.has(index) || this.barriers.has(index) || !!this.guardingAllyWall(index);
+    const base=this.rivalShotDamage(ball.mode);
+    const armor=this.armored[index] ? stats.armorDamage : 1;
+    const vault=(this.specialType[index]===TILE_TYPE.VAULT_WALL || this.fields.has(index)) ? stats.vaultDamage : 1;
+    const k=stats.kinetic;
+    const priorHealth=this.health[index] ? this.health[index]/HP_UNITS : (playerStruct || wildStruct).hp;
+    const crush=ball.juggernaut;
+    const ram=priorHealth>20 ? 1+.18*k.kinetic_battering_ram : 1;
+    const crit=(ball.mode===0 || ball.mode===3) && this.roll(.06*stats.ballistics.critical_ballistics);
+    let damage=(crit?3:1)*(ball.tracer?3:1)*(ball.turretPower||1)*base*stats.damage*armor*vault*ram*
+      (ball.charged?2.5:1)*(crush?4:1)*(1+.2*ball.kineticStacks) + ball.bonusDamage + stats.siphonOverflow;
+
+    if(ball.mode===3 && this.health[index]) {
+      const units=damage*HP_UNITS+(ball.damageRemainder||0);
+      ball.damageRemainder=units-Math.floor(units);
+      damage=Math.floor(units)/HP_UNITS;
+    }
+    ball.charged=false;
+    ball.bonusDamage=0;
+    this.mineRivalTile(ball, col, row, ball.mode, damage);
+
+    const brokeSurface=!this.health[index] && !this.friendlyAt(index) && !this.barriers.has(index) && !(this.enemies.get(index) && !this.enemies.get(index).buried);
+    const canPierce=crush && (brokeSurface || priorHealth<15);
+    if(crush && !canPierce) ball.juggernaut=false;
+
+    if(ball.mode===2 && !blocked) {
+      ball.life=Math.max(0, ball.life - stats.phaseDrain*(ball.playerSpecial?.7:1));
+      if(stats.phaseSide>=.25) {
+        const dx=verticalFace ? 0 : 1, dy=verticalFace ? 1 : 0;
+        this.mineRivalTile(ball, col-dx, row-dy, 2, stats.phaseSide);
+        this.mineRivalTile(ball, col+dx, row+dy, 2, stats.phaseSide);
+      }
+    }
+    if(ball.mode===1) this.explodeRival(col, row, ball);
+    if(ball.mode===3 && this.roll(stats.heatChance)) {
+      for(const [x,y] of NEIGHBORS.slice(0,4)) this.mineRivalTile(ball, col+x, row+y, 3, stats.heatDamage);
+    }
+    if(blocked && !brokeSurface) return 'blocked';
+    return canPierce ? 'pierce' : true;
+  }
+
+  bounceRival(ball) {
+    ball.bounceCount++;
+    const rv=this.rival;
+    const k=rv.stats.kinetic;
+    const interval=rv.stats.ricochetInterval;
+    if(!ball.charged && interval && ball.bounceCount%interval===0) ball.charged=true;
+    if(k.wall_capacitor) {
+      const cur=Math.hypot(ball.vx,ball.vy);
+      if(cur>0) {
+        const ceiling=Math.min(MAX_KINETIC_SPEED, this.speedFor(rv.stats,ball.mode,ball.mini)*(1+.16*k.wall_capacitor));
+        const mult=Math.min(1.06, Math.max(1, ceiling/cur));
+        ball.vx*=mult; ball.vy*=mult;
+        const lifeCap=this.rivalLifeFor(rv.stats,ball.mode,ball.mini)+12;
+        if(ball.life<lifeCap) ball.life=Math.min(lifeCap, ball.life+.12);
+      }
+    }
+    if(k.hyper_elasticity && ball.bounceCount%10===0 && ball.kineticStacks<3*k.hyper_elasticity) ball.kineticStacks++;
+    if(k.juggernaut_overdrive && ball.bounceCount%8===0) ball.juggernaut=true;
+  }
+
+  moveRivalBall(ball, dt) {
+    const {width,height,tile}=WORLD;
+    const startX=clamp(ball.x,0,width-.001);
+    const startY=clamp(ball.y,0,height-.001);
+    const dx=ball.vx*dt, dy=ball.vy*dt;
+    const endX=clamp(startX+dx,0,width-.001);
+    const endY=clamp(startY+dy,0,height-.001);
+    const wallX=endX!==startX+dx, wallY=endY!==startY+dy;
+    let col=Math.floor(startX/tile), row=Math.floor(startY/tile);
+    const endCol=Math.floor(endX/tile), endRow=Math.floor(endY/tile);
+
+    for(let faces=0; faces<2 && ball.life>0 && (col!==endCol || row!==endRow); faces++) {
+      const stepX=Math.sign(endCol-col), stepY=Math.sign(endRow-row);
+      const crossX=stepX ? clamp(((col+Number(stepX>0))*tile-startX)/dx, 0, 1) : Infinity;
+      const crossY=stepY ? clamp(((row+Number(stepY>0))*tile-startY)/dy, 0, 1) : Infinity;
+      const verticalFace=!!stepX && crossX<=crossY;
+      const horizontalFace=!!stepY && crossY<=crossX;
+      if(verticalFace) col+=stepX;
+      if(horizontalFace) row+=stepY;
+      const cell=row*WORLD.columns+col;
+      if(this.drops.has(cell) || ((ball.cargoBlocks || ball.cargoCharge) && this.isRivalDropOff(cell))) {
+        this.transferRivalCargo(ball, cell);
+      }
+      const hit=this.impactRival(ball, col, row, verticalFace);
+      if(!hit || hit==='pierce' || (ball.mode===2 && hit!=='blocked')) continue;
+      const before=Math.max(0, Math.min(crossX,crossY)-.0001);
+      ball.x=clamp(startX+dx*before,0,width-.001);
+      ball.y=clamp(startY+dy*before,0,height-.001);
+      ball.contact=Math.floor(ball.y/tile)*WORLD.columns+Math.floor(ball.x/tile);
+      if(verticalFace) ball.vx*=-1;
+      if(horizontalFace) ball.vy*=-1;
+      this.bounceRival(ball);
+      return;
+    }
+    ball.x=endX;
+    ball.y=endY;
+    if(wallX) ball.vx*=-1;
+    if(wallY) ball.vy*=-1;
+    if(wallX || wallY) this.bounceRival(ball);
+  }
+
+  stepRivalBall(ball, dt) {
+    const x=ball.x, y=ball.y;
+    this.moveRivalBall(ball, dt);
+    const rv=this.rival;
+    if(!rv.fields.size || (!ball.cargoBlocks && !ball.cargoCharge)) return;
+    const radius=(ball.mode===1 ? 2.6 : 2)*(ball.mini ? .6 : 1)*(ball.juggernaut ? 2.5 : 1);
+    const {tile,columns,rows}=WORLD;
+    const left=Math.max(0, Math.ceil((Math.min(x,ball.x)-radius)/tile)-1);
+    const right=Math.min(columns-1, Math.floor((Math.max(x,ball.x)+radius)/tile));
+    const top=Math.max(0, Math.ceil((Math.min(y,ball.y)-radius)/tile)-1);
+    const bottom=Math.min(rows-1, Math.floor((Math.max(y,ball.y)+radius)/tile));
+    for(let row=top; row<=bottom; row++) for(let col=left; col<=right; col++) {
+      const index=row*columns+col;
+      if(!rv.fields.has(index) || !this.isRivalDropOff(index)) continue;
+      const l=col*tile, r=l+tile, t=row*tile, b=t+tile;
+      const dx=ball.x-x, dy=ball.y-y, len2=dx*dx+dy*dy;
+      const near=(px,py)=>(px-clamp(px,l,r))**2+(py-clamp(py,t,b))**2<=radius*radius;
+      const corner=(cx,cy)=>{
+        const f=len2 ? clamp(((cx-x)*dx+(cy-y)*dy)/len2, 0, 1) : 0;
+        return (x+dx*f-cx)**2+(y+dy*f-cy)**2<=radius*radius;
+      };
+      if(near(x,y)||near(ball.x,ball.y)||corner(l,t)||corner(l,b)||corner(r,t)||corner(r,b)) {
+        this.bankRivalCargo(ball);
+        return;
+      }
+    }
+  }
+
+  pickRivalLaunchAndAim() {
+    const rv=this.rival;
+    const {columns,tile}=WORLD;
+    if(!rv.frontier.length) this.refreshRivalCavern(true);
+    const bx=rv.base.index%columns, by=Math.floor(rv.base.index/columns);
+    const dirX=this.homeBase ? this.homeBase.x-rv.base.x : 1;
+    const dirY=this.homeBase ? this.homeBase.y-rv.base.y : 0;
+    const dirLen=Math.hypot(dirX,dirY)||1;
+
+    // Sample up to 24 frontier tiles to pick an aggressive mining pocket or siege lane.
+    let bestIdx=rv.base.index, bestScore=-Infinity, bestAim=rv.aim, preferSpecial=0;
+    const pool=rv.frontier;
+    const samples=Math.min(24, pool.length);
+    for(let s=0; s<samples; s++) {
+      const idx=pool[(Math.floor(this.randomSeed()*pool.length)) % pool.length];
+      if(this.health[idx] || this.friendlyAt(idx)) continue;
+      const x=idx%columns, y=Math.floor(idx/columns);
+      const px=(x+.5)*tile, py=(y+.5)*tile;
+      const dist=Math.hypot(x-bx, y-by);
+      const align=dist>0 ? ((x-bx)*dirX+(y-by)*dirY)/(dist*dirLen) : 0;
+      const dropNear=this.isRivalDropOff(idx) ? 5 : Math.max(0, 6 - dist*.35);
+
+      // Check immediate player structures or active wild outposts near this frontier tile.
+      let siegeTarget=null;
+      if(this.homeBase && Math.hypot(this.homeBase.x-px, this.homeBase.y-py) <= 22*tile) {
+        siegeTarget=this.nearest({x:px,y:py}, [this.homeBase,...this.turrets.values(),...this.fields.values()]);
+      }
+      if(!siegeTarget && this.activeEnemies.size) {
+        const nearWild=this.nearest({x:px,y:py}, this.activeEnemies.values());
+        if(nearWild && Math.hypot(nearWild.x-px, nearWild.y-py) <= 16*tile) siegeTarget=nearWild;
+      }
+      if(siegeTarget) {
+        const score=40 + dropNear - Math.hypot(siegeTarget.x-px, siegeTarget.y-py)/tile;
+        if(score>bestScore) {
+          bestScore=score;
+          bestIdx=idx;
+          bestAim=Math.atan2(siegeTarget.y-py, siegeTarget.x-px);
+          preferSpecial=1;
+        }
+        continue;
+      }
+
+      // Check surrounding rock density & nearby Gold / Capacitors.
+      let rockNeighbors=0, rockAimX=0, rockAimY=0, goldTarget=null;
+      for(const [dx,dy] of NEIGHBORS) {
+        const nx=x+dx, ny=y+dy;
+        if(this.grid[ny]?.[nx]) {
+          rockNeighbors++;
+          rockAimX+=dx; rockAimY+=dy;
+          const ni=ny*columns+nx;
+          if(this.treasures.has(ni) || this.specialType[ni]===TILE_TYPE.CAPACITOR) goldTarget={col:nx,row:ny};
+        }
+      }
+      if(!goldTarget) {
+        for(const [dx,dy,d2] of WALL_OFFSETS) {
+          if(d2>144) break;
+          const nx=x+dx, ny=y+dy;
+          if(this.grid[ny]?.[nx]) {
+            const ni=ny*columns+nx;
+            if(this.treasures.has(ni) || this.specialType[ni]===TILE_TYPE.CAPACITOR) {
+              goldTarget={col:nx,row:ny};
+              break;
+            }
+          }
+        }
+      }
+      if(!rockNeighbors && !goldTarget) continue;
+      const pocketScore=(rockNeighbors>=2 && rockNeighbors<=5 ? 8 : rockNeighbors*1.5) +
+        (goldTarget ? 14 : 0) + align*4.5 + dropNear;
+      if(pocketScore>bestScore) {
+        bestScore=pocketScore;
+        bestIdx=idx;
+        if(goldTarget) {
+          bestAim=Math.atan2(goldTarget.row-y, goldTarget.col-x);
+          preferSpecial=Math.hypot(goldTarget.col-x, goldTarget.row-y)>2.5 ? 2 : 1;
+        } else if(rockAimX || rockAimY) {
+          bestAim=Math.atan2(rockAimY, rockAimX) + (this.randomSeed()-.5)*.35;
+          preferSpecial=rockNeighbors>=4 ? 1 : 3;
+        } else {
+          bestAim=(rv.aim+TURRET_SWEEP)%(Math.PI*2);
+        }
+      }
+    }
+    const cx=bestIdx%columns, cy=Math.floor(bestIdx/columns);
+    rv.cursor={x:(cx+.5)*tile, y:(cy+.5)*tile, index:bestIdx};
+    rv.aim=bestAim;
+    return {origin:rv.cursor, angle:bestAim, preferSpecial};
+  }
+
+  fireRivalVolley(shot, offset = 0) {
+    const rv=this.rival;
+    const {mode,origin,angle,tracer,cluster,mega,vented,scatter}=shot;
+    const spread=PULSE_SPREAD[mode===0 ? rv.stats.twinRank : 0];
+    for(const deg of spread) {
+      this.makeRivalShotRoom();
+      const ball=this.makeRivalBall(mode, origin, angle + offset + deg*Math.PI/180);
+      ball.playerSpecial=mode!==0;
+      ball.cluster=cluster;
+      ball.mega=mega;
+      ball.tracer=tracer;
+      if(vented) {
+        const s=1+.08*rv.stats.arsenal.thermal_venting;
+        ball.vx*=s; ball.vy*=s;
+      }
+      if(tracer) {
+        const boost=1+.06*rv.stats.ballistics.suppressive_fire;
+        ball.vx*=boost; ball.vy*=boost;
+      }
+      rv.balls.push(ball);
+    }
+    if(scatter) this.queueRivalAutoBall(null, ()=>this.makeRivalBall(mode, origin, angle+offset+scatter));
+  }
+
+  fireRivalLauncher() {
+    const rv=this.rival;
+    if(this.time < rv.nextShot || this.cleared===CELL_COUNT) return;
+    const {origin, angle, preferSpecial}=this.pickRivalLaunchAndAim();
+    const holdSeconds=Math.max(0, this.time - rv.holdSince);
+    const combatCount=this.rivalCombatTurretCount;
+    const pulseTurrets=[...rv.turrets.values()].filter(t=>!t.repair && t.mode===0).length;
+    const reserve=combatCount>=2 && pulseTurrets>Math.max(1,Math.floor(combatCount*.35)) ? TURRET_SWITCH_COST : 0;
+    const availableCharge=Math.max(0, rv.charge - reserve);
+
+    let chosenMode=0;
+    if(rv.freeNova) {
+      chosenMode=1;
+    } else if(rv.stats.arsenal.cluster_sub_munitions && availableCharge >= this.rivalShotCost(4) && this.roll(.35)) {
+      chosenMode=4;
+    } else if(preferSpecial===2 && availableCharge >= this.rivalShotCost(2) && this.roll(.5)) {
+      chosenMode=2;
+    } else if(preferSpecial===1 && availableCharge >= this.rivalShotCost(1) && this.roll(.55)) {
+      chosenMode=1;
+    } else if(availableCharge >= this.rivalShotCost(3) + 8 && this.roll(.42)) {
+      chosenMode=3;
+    }
+
+    const cost=this.rivalShotCost(chosenMode, holdSeconds);
+    if(rv.charge < cost) chosenMode=0;
+    const finalCost=this.rivalShotCost(chosenMode, holdSeconds);
+    if(rv.charge < finalCost) return;
+
+    const b=rv.stats.ballistics;
+    rv.triggerCount++;
+    if(!chosenMode) rv.pulseShots++;
+    const bonusHeavy=!chosenMode && rv.stats.bulletHell && rv.pulseShots%18===0;
+    const tracer=b.suppressive_fire && rv.triggerCount%8===0;
+    const scatter=this.roll(.12*b.scatter_volley) ? (this.randomSeed()<.5?-1:1)*22*Math.PI/180 : 0;
+    const shot={
+      mode:chosenMode===4 ? 1 : chosenMode,
+      mega:chosenMode===1 && this.canRivalOvercharge(holdSeconds),
+      vented:chosenMode===1 && rv.freeNova,
+      origin:{x:origin.x, y:origin.y},
+      angle,
+      cluster:chosenMode===4,
+      tracer,
+      scatter,
+    };
+    if(chosenMode===1 && rv.stats.arsenal.thermal_venting) rv.freeNova=++rv.novaShots%5===0;
+    rv.charge-=finalCost;
+    const ramp=1+.24*b.spool_up_capacitor*clamp(holdSeconds/2.5, 0, 1);
+    const frenzy=1+Math.min(.22*b.ballistic_frenzy, .006*rv.balls.length);
+    rv.nextShot=this.time + 1/(rv.stats.fireRate*ramp*frenzy);
+    this.fireRivalVolley(shot);
+    if(bonusHeavy) {
+      this.fireRivalVolley({
+        mode:1, mega:false, vented:false, origin:{x:origin.x,y:origin.y}, angle,
+        cluster:rv.pulseShots%90===0, tracer:false, scatter:0,
+      });
+    }
+  }
+
+  fireRivalTurrets(dt) {
+    const rv=this.rival;
+    if(!rv.turrets.size || this.cleared===CELL_COUNT) return;
+    const d=rv.stats.defense;
+    const baseRate=d.turretRate*(rv.stats.fireRate/2);
+    const playerTargets=this.homeBase ? [this.homeBase,...this.turrets.values(),...this.fields.values()] : [];
+    for(const t of rv.turrets.values()) {
+      if(t.repair) {
+        if(this.time >= t.nextShot) {
+          t.nextShot+=1;
+          const col=t.index%WORLD.columns, row=Math.floor(t.index/WORLD.columns);
+          for(const [dx,dy] of NEIGHBORS) {
+            const x=col+dx, y=row+dy;
+            if(x<0 || x>=WORLD.columns || y<0 || y>=WORLD.rows) continue;
+            const cell=y*WORLD.columns+x;
+            const ally=this.rivalAt(cell);
+            if(!ally || ally===t || ally.hp<=0 || ally.hp>=ally.maxHp) continue;
+            const baseHeal=rv.fields.has(cell) ? REPAIR_FIELD_HP : REPAIR_HP;
+            ally.hp=Math.min(ally.maxHp, ally.hp+Math.round(baseHeal*d.repairPulseBonus));
+            t.pulseAt=this.time;
+          }
+        }
+        continue;
+      }
+      const sweepRate=baseRate*(1+.2*Math.min(5,t.cadence));
+      const rate=baseRate*(1+.2*t.cadence)*(TURRET_COOLDOWNS[0]/TURRET_COOLDOWNS[t.mode]);
+      const power=1+.25*t.power;
+      let target=this.nearest(t, this.activeEnemies.values());
+      if(target && Math.hypot(target.x-t.x, target.y-t.y) > 26*WORLD.tile) target=null;
+      if(!target && playerTargets.length) {
+        const nearPlayer=this.nearest(t, playerTargets);
+        if(nearPlayer && Math.hypot(nearPlayer.x-t.x, nearPlayer.y-t.y) <= 34*WORLD.tile) target=nearPlayer;
+      }
+      if(target) {
+        const delta=Math.atan2(target.y-t.y, target.x-t.x)-t.angle;
+        const turn=Math.atan2(Math.sin(delta), Math.cos(delta));
+        const step=8*dt;
+        t.angle+=clamp(turn, -step, step);
+        if(Math.abs(turn)>step) continue;
+      } else {
+        const wall=this.nearbyWall(t);
+        if(wall && rv.stats.ballistics.auto_turret_beacon && this.roll(.25)) {
+          const desired=Math.atan2((wall.row+.5)*WORLD.tile-t.y, (wall.col+.5)*WORLD.tile-t.x);
+          const turn=Math.atan2(Math.sin(desired-t.angle), Math.cos(desired-t.angle));
+          t.angle+=clamp(turn, -6*dt, 6*dt);
+        } else {
+          t.angle=(t.angle+TURRET_SWEEP*sweepRate*dt)%(Math.PI*2);
+        }
+      }
+      if(t.nextShot > this.time) continue;
+      t.nextShot=this.time + 1/rate;
+      if(rv.balls.length + rv.pendingBalls.length < MAX_AUTO_BALLS) {
+        if(t.mode===0) t.volleys=(t.volleys||0)+1;
+        if(t.mode===0 && rv.stats.bulletHell && t.volleys%18===0) {
+          this.queueRivalAutoBall(null, ()=>Object.assign(this.makeRivalBall(1, t, t.angle), {turretPower:power}));
+        }
+        const fan=t.mode===0 ? d.fan : 0;
+        const offsets=fan===2 ? [0,-.12,.12] : fan ? [0, t.volleys%2 ? .12 : -.12] : [0];
+        for(const off of offsets) {
+          if(rv.balls.length + rv.pendingBalls.length >= MAX_AUTO_BALLS) break;
+          this.queueRivalAutoBall(null, ()=>Object.assign(this.makeRivalBall(t.mode, t, t.angle+off), {turretPower:power}));
+        }
+      }
     }
   }
 
   updateRivalBase(dt) {
     const rv=this.rival;
     if(!rv.base || this.cleared===CELL_COUNT) return;
+    const regen=rv.stats.defense.autoRegen;
+    if(regen>0 && this.time>=rv.rebootUntil) {
+      for(const index of this.ensureRivalLinks()) {
+        const ally=this.rivalAt(index);
+        if(ally && ally.hp>0 && ally.hp<ally.maxHp) {
+          const mult=rv.fields.has(index) ? 3 : 1;
+          ally.hp=Math.min(ally.maxHp, ally.hp+regen*mult*dt);
+        }
+      }
+    }
     const active=this.time >= rv.rebootUntil;
     if(active) {
       if(this.time >= rv.nextBuild) {
-        rv.nextBuild=this.time+.85;
+        rv.nextBuild=this.time+.25;
         this.buildRivalStructures();
       }
-      if(this.time >= rv.nextFire && rv.balls.length < MAX_RIVAL_BALLS) {
-        let mode=0;
-        if(rv.charge >= 110 && this.roll(.25)) { mode=2; rv.charge-=50; }
-        else if(rv.charge >= 65 && this.roll(.35)) { mode=1; rv.charge-=25; }
-        else if(rv.charge >= 35 && this.roll(.4)) { mode=3; rv.charge-=10; }
-        const wall=this.nearbyWall(rv.base);
-        if(wall && this.roll(.55)) {
-          rv.aim=Math.atan2((wall.row+.5)*WORLD.tile-rv.base.y,(wall.col+.5)*WORLD.tile-rv.base.x);
-        } else {
-          rv.aim=(rv.aim+TURRET_SWEEP)%(Math.PI*2);
-        }
-        this.spawnRivalBall(mode, rv.base, rv.aim, 1);
-        rv.nextFire=this.time+.62;
-      }
-      const playerTargets=this.homeBase ? [this.homeBase,...this.turrets.values(),...this.fields.values()] : [];
-      for(const t of rv.turrets.values()) {
-        if(t.repair) {
-          if(this.time >= t.nextShot) {
-            t.nextShot=this.time+1;
-            const col=t.index%WORLD.columns, row=Math.floor(t.index/WORLD.columns);
-            for(const [dx,dy] of NEIGHBORS) {
-              const x=col+dx, y=row+dy;
-              if(x<0 || x>=WORLD.columns || y<0 || y>=WORLD.rows) continue;
-              const cell=y*WORLD.columns+x;
-              const ally=this.rivalAt(cell);
-              if(!ally || ally===t || ally.hp<=0 || ally.hp>=ally.maxHp) continue;
-              const heal=rv.fields.has(cell) ? REPAIR_FIELD_HP : REPAIR_HP;
-              ally.hp=Math.min(ally.maxHp, ally.hp+heal);
-              t.pulseAt=this.time;
-            }
-          }
-          continue;
-        }
-        const rate=(1+.2*t.cadence)*(TURRET_COOLDOWNS[0]/TURRET_COOLDOWNS[t.mode]);
-        const power=1+.25*t.power;
-        const nearAlly=this.nearest(t, playerTargets);
-        const inRange=nearAlly && Math.hypot(nearAlly.x-t.x, nearAlly.y-t.y) <= 28*WORLD.tile;
-        if(inRange) {
-          const delta=Math.atan2(nearAlly.y-t.y, nearAlly.x-t.x)-t.angle;
-          const turn=Math.atan2(Math.sin(delta),Math.cos(delta));
-          t.angle+=clamp(turn,-7*dt,7*dt);
-        } else {
-          t.angle=(t.angle+TURRET_SWEEP*(1+.15*Math.min(5,t.cadence))*dt)%(Math.PI*2);
-        }
-        if(this.time >= t.nextShot && rv.balls.length < MAX_RIVAL_BALLS) {
-          t.nextShot=this.time+1/rate;
-          this.spawnRivalBall(t.mode, t, t.angle, power);
-        }
-      }
+      this.fireRivalLauncher();
+      this.fireRivalTurrets(dt);
+    }
+    if(rv.pendingBalls.length) {
+      rv.balls.push(...rv.pendingBalls);
+      rv.pendingBalls.length=0;
     }
     if(!rv.balls.length) return;
-    const {width,height,tile,columns}=WORLD;
-    let alive=0;
-    for(const ball of rv.balls) {
-      ball.life-=dt;
-      if(ball.life<=0) {
-        if(ball.cargoBlocks || ball.cargoCharge) {
-          const index=this.mergeDrop(this.drops,ball);
-          ball.cargoBlocks=ball.cargoCharge=0;
-          this.onEvent('cargo',{index});
-        }
+
+    this.buildPlayerBallGrid();
+    const pSlow=this.homeBase ? this.stats.defense.slow : 0;
+    let survivors=0;
+    for(let idx=0; idx<rv.balls.length; idx++) {
+      const ball=rv.balls[idx];
+      this.transferRivalCargo(ball, this.cargoCell(ball));
+      let speed=Math.hypot(ball.vx,ball.vy);
+      if(!Number.isFinite(speed) || !Number.isFinite(ball.x) || !Number.isFinite(ball.y)) {
+        this.dropRivalCargo(ball);
         continue;
       }
-      const speed=Math.hypot(ball.vx,ball.vy);
-      const steps=Math.max(1, Math.ceil(speed*dt/(tile*.45)));
-      const slice=dt/steps;
-      for(let s=0;s<steps && ball.life>0;s++) {
-        const oldX=ball.x, oldY=ball.y;
-        const nx=clamp(oldX+ball.vx*slice, 0, width-.001);
-        const ny=clamp(oldY+ball.vy*slice, 0, height-.001);
-        const wallX=nx!==oldX+ball.vx*slice;
-        const wallY=ny!==oldY+ball.vy*slice;
-        const col=Math.floor(nx/tile), row=Math.floor(ny/tile);
-        const cell=row*columns+col;
-        this.transferRivalCargo(ball, cell);
-        const playerStruct=this.friendlyAt(cell);
-        if(playerStruct && ball.contact!==cell) {
-          ball.contact=cell;
-          const hitDmg=(ball.mode===1?16:ball.mode===2?12:ball.mode===3?5:8)*ball.power;
-          this.damageAlly(playerStruct, hitDmg);
-          if(ball.mode===1) {
-            for(const [dx,dy] of NEIGHBORS) {
-              const adj=this.friendlyAt((row+dy)*columns+(col+dx));
-              if(adj) this.damageAlly(adj, hitDmg*.5);
-            }
-            ball.life=0;
-            break;
-          }
-          if(Math.floor(oldX/tile)!==col) ball.vx*=-1;
-          if(Math.floor(oldY/tile)!==row) ball.vy*=-1;
-          continue;
-        }
-        if(this.health[cell] && ball.contact!==cell) {
-          ball.contact=cell;
-          const baseDmg=(ball.mode===1?14:ball.mode===2?10:ball.mode===3?1.2:2.5)*ball.power;
-          this.mineRivalTile(ball, col, row, baseDmg);
-          if(ball.mode===1) {
-            for(const [dx,dy] of NEIGHBORS) this.mineRivalTile(ball, col+dx, row+dy, baseDmg*.55);
-          }
-          if(ball.mode===2) {
-            ball.life-=.35;
-            ball.x=nx; ball.y=ny;
-            continue;
-          }
-          const crossX=Math.floor(oldX/tile)!==col;
-          const crossY=Math.floor(oldY/tile)!==row;
-          if(crossX) ball.vx*=-1;
-          if(crossY || !crossX) ball.vy*=-1;
-          continue;
-        }
-        ball.x=nx; ball.y=ny;
-        if(wallX) ball.vx*=-1;
-        if(wallY) ball.vy*=-1;
-        for(const pBall of this.balls) {
-          if(pBall.life>0 && (pBall.x-ball.x)**2+(pBall.y-ball.y)**2<=36) {
-            this.intercept(ball);
-            break;
-          }
-        }
+      if(speed>MAX_KINETIC_SPEED) {
+        ball.vx*=MAX_KINETIC_SPEED/speed;
+        ball.vy*=MAX_KINETIC_SPEED/speed;
+        speed=MAX_KINETIC_SPEED;
       }
-      if(ball.life>0) rv.balls[alive++]=ball;
-      else if(ball.cargoBlocks || ball.cargoCharge) {
-        const index=this.mergeDrop(this.drops,ball);
-        ball.cargoBlocks=ball.cargoCharge=0;
-        this.onEvent('cargo',{index});
+      const tOff=ball.trailHead*2;
+      ball.trail[tOff]=ball.x;
+      ball.trail[tOff+1]=ball.y;
+      ball.trailHead=(ball.trailHead+1)%8;
+      ball.trailCount=Math.min(8, ball.trailCount+1);
+
+      const slowScale=pSlow && Math.hypot(ball.x-this.homeBase.x, ball.y-this.homeBase.y)<=7*WORLD.tile ? 1-pSlow : 1;
+      const travelRate=ball.firstFlight ? 1-.5*rv.cleared/CELL_COUNT : 1;
+      const duration=Math.min(dt, ball.life/travelRate);
+      const steps=Math.max(1, Math.ceil(speed*slowScale*duration/(WORLD.tile*.4)));
+      const slice=duration/steps;
+      for(let s=0; s<steps && ball.life>0; s++) {
+        const rate=ball.firstFlight ? travelRate : 1;
+        const elapsed=Math.min(slice, ball.life/rate);
+        this.stepRivalBall(ball, elapsed*slowScale);
+        if(ball.cargoBlocks || ball.cargoCharge) {
+          const cell=this.cargoCell(ball);
+          if(this.isRivalDropOff(cell)) this.transferRivalCargo(ball, cell);
+        }
+        if(this.collidePlayerBall(ball)) break;
+        ball.life-=elapsed*rate;
+      }
+      if(ball.life>0) {
+        rv.balls[survivors++]=ball;
+      } else {
+        this.dropRivalCargo(ball);
       }
     }
-    rv.balls.length=alive;
+    this.clearPlayerBallGrid();
+    rv.balls.length=survivors;
+    if(rv.pendingBalls.length) {
+      rv.balls.push(...rv.pendingBalls);
+      rv.pendingBalls.length=0;
+    }
   }
 
   openStart(origin) {
@@ -1747,16 +2839,23 @@ class MineWorld {
     const col=Math.floor(origin.x/WORLD.tile), row=Math.floor(origin.y/WORLD.tile);
     const maxHp=Math.round((HOME_BASE_HP+this.stats.defense.baseHpBonus)*this.stats.defense.structureScale);
     this.homeBase=this.structure(row*WORLD.columns+col, maxHp);
-    this.scaleTerrain(this.homeBase.index);
+    const rivalCenter=this.chooseRivalBaseIndex();
+    const rv=this.rival;
+    const rivalMaxHp=Math.round((HOME_BASE_HP+rv.stats.defense.baseHpBonus)*rv.stats.defense.structureScale);
+    rv.base=this.structure(rivalCenter, rivalMaxHp);
+    rv.aim=Math.atan2(this.homeBase.y-rv.base.y, this.homeBase.x-rv.base.x);
+    this.scaleTerrain(this.homeBase.index, rivalCenter);
+
     const left=clamp(col-1,0,WORLD.columns-3), top=clamp(row-1,0,WORLD.rows-3);
     for(let y=top;y<top+3;y++) for(let x=left;x<left+3;x++) {
       const i=y*WORLD.columns+x;
       if(this.enemies.delete(i)) this.deployedEnemies--;
       this.mine(x,y,0,this.health[i]/HP_UNITS);
     }
-    this.deployRivalBase();
+    this.openRivalPocket();
     this.secureHomeBase();
     if(this.relicsAtStart.has('zero_point_shard')) this.launchShard();
+    this.onEvent('defense',{kind:'rival-deploy',index:rivalCenter});
     this.onEvent('defense',{kind:'deploy',index:this.homeBase.index});
   }
 
