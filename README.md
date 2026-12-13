@@ -21,10 +21,21 @@
 
 [![From the initial cyan breach into cracking indigo basalt, to sweeping automated Pulse turrets inside cleared pockets, to a cracked vault overflowing with golden crystal cores](assets/world-progression.webp)](https://mine-the-void.vlmilan24.workers.dev/play.html)
 
-1. **Breach with Pulse.** Tap to fire, drag to aim, or hold for sustained fire. Every ordinary tile you break awards **1 Charge** and expands the cleared territory you can launch from.
-2. **Spend Charge where it counts.** Thread **Tachyon** (`5 Charge`) around tight corners, detonate **Nova** (`12 Charge`) inside dense pockets, or bore new corridors through solid rock with **Phase** (`22 Charge`).
-3. **Deploy autonomous turrets.** Select **Turrets** (<kbd>T</kbd>) and tap any cleared tile to place a sweeping Pulse turret (tap again to relocate). Your second turret slot unlocks at **500 cleared tiles**, scaling up to **8 active turrets**.
-4. **Invest gold in the Skill Web.** Crack buried treasures and vault cores for upgrade points. Unlock higher tiers across four constellations—and use **Reset Void** anytime to refund every point for free.
+1. **Deploy HomeBase & Breach with Pulse.** Tap anywhere to deploy **HomeBase** (`500 HP`) and open a `3 × 3` pocket—while an autonomous **Rival Void Citadel** deploys far across the map under the exact same building rules. Every standard tile broken yields **1 Block** and (+1 **Charge** on Pulse breaks), carried back by your orbs to HomeBase or any edge-linked structure.
+2. **Spend Charge where it counts.** Thread **Tachyon** (`10 Charge`) around tight corners, detonate **Nova** (`25 Charge`) or **Mega-Nova** (`50 Charge`) inside dense pockets, bore straight corridors with **Phase** (`50 Charge`), or unlock **Cluster Bomb** (`60 Charge`) in Arsenal.
+3. **Fortify & deploy autonomous turrets.** Press <kbd>B</kbd> or right-click to erect **Force Field** shields (`15+ Blocks`), press <kbd>T</kbd> to deploy up to **10 Combat Turrets** (`50 Blocks`, switchable across Pulse, Tachyon, Nova, and Phase), and press <kbd>H</kbd> to place **Repair Turrets** (`120 Blocks`).
+4. **Master the 80-Skill Constellation Web & Raid the Rival Citadel.** Invest gold points across **80 skills** in four symmetric 20-node constellations, and breach the **Rival Citadel** to plunder 50% of its banked Blocks & Charge plus **+3 Upgrade Points**!
+
+---
+
+## Dual-Base Siege — HomeBase vs. Rival Void Citadel
+
+![Cyan-and-gold HomeBase clashing across dark obsidian voxel rock against the crimson Rival Void Citadel](assets/rival-battlefield.webp)
+
+Far from your starting breach, an autonomous **Rival Void Citadel** establishes its own `3 × 3` foothold and expands using the **exact same rules of buildings**:
+- Fires its own mining orbs, hauls unbanked Blocks & Charge back to its edge-connected drop-off network, and drops salvageable cargo crates when orbs expire.
+- Spends mined Blocks to build and fortify **Force Field** perimeters, deploy and upgrade up to **10 Combat Turrets**, and place **Repair Turrets**—and spends banked Charge (`50 Charge`) to specialize turrets into **Tachyon**, **Nova**, and **Phase**.
+- Breaching the Rival Citadel core forces a **20-second Citadel Reboot**, awarding you **50% of its banked Blocks & Charge** plus **+3 Upgrade Points** while leaving buried Gold and Void Relics in its territory ready to claim!
 
 ---
 
@@ -32,12 +43,13 @@
 
 [![Four shot types in action: Pulse banking off cavern walls, Nova shattering a voxel pocket, Phase boring straight through solid rock, and Tachyon streaking around tight 90-degree corners](assets/arsenal-showcase.webp)](https://mine-the-void.vlmilan24.workers.dev/#arsenal)
 
-| Key | Shot | Cost | Signature Behavior | Best Used For |
+| Key | Shot | Base Cost | Signature Behavior | Best Used For |
 | :---: | :--- | :---: | :--- | :--- |
 | <kbd>1</kbd> | **Pulse** | **Free** | Ricochets cleanly off voxel faces, stripping durability and generating **+1 Charge** per standard tile cleared | Sustained excavation, banking into narrow pockets, building Charge |
-| <kbd>2</kbd> | **Nova** | **12 Charge** | Detonates on impact in an explosive **3 × 3** area shockwave | Clearing dense clusters, softening multi-tile walls, triggering chain blasts |
-| <kbd>3</kbd> | **Phase** | **22 Charge** | Pierces straight through solid tiles without bouncing, trading a brief slice of lifespan per tile hit | Cutting entry tunnels to isolated chambers and deep relic signatures |
-| <kbd>4</kbd> | **Tachyon** | **5 Charge** | Streaks at **3.2×** Pulse velocity with rapid corner-skimming rebounds | Threading long corridors, sweeping stragglers, high-tempo ricochet chains |
+| <kbd>2</kbd> | **Tachyon** | **10 Charge** | Streaks at **3.2×** Pulse velocity with rapid corner-skimming rebounds and thermal shear upgrades | Threading long corridors, high-tempo ricochet chains, critical arcs |
+| <kbd>3</kbd> | **Nova** | **25 Charge** | Detonates on impact in an expandable explosive shockwave (hold for **50 Charge** double-radius **Mega-Nova**) | Clearing dense clusters, cracking armored vaults, chain blasts |
+| <kbd>4</kbd> | **Phase** | **50 Charge** | Pierces straight through solid rock without bouncing, with Quantum Tunneling side-corridor & Rail Lance upgrades | Cutting entry tunnels to deep relics, Singularity reactions, Rival sieges |
+| <kbd>5</kbd> | **Cluster** | **60 Charge** | Unlocked via **Cluster Sub-Munitions**; splits on impact into 6–14 radial mini-Novas | Carpet-bombing wide caverns and Rival shield perimeters |
 
 ---
 
@@ -45,14 +57,14 @@
 
 [![A four-quadrant radial Constellation Skill Web glowing in electric cyan, icy white, magenta-emerald, and gold over deep void space](assets/skill-constellation.webp)](https://mine-the-void.vlmilan24.workers.dev/play.html)
 
-Spend treasure points across **32 skills** arranged in a radial constellation web. Investing in lower-tier nodes unlocks deeper outer rings and keystone passives, while **Reset Void** refunds your full investment whenever you want to pivot builds.
+Spend treasure points across **80 skills** (four symmetric **20-skill constellations**) arranged in a radial star web. Investing in lower-tier nodes unlocks deeper outer rings, capstones, and infinite prestige passives, while **Reset Void** refunds your full investment whenever you want to pivot builds.
 
 | Constellation | Focus | Signature Capabilities |
 | :--- | :--- | :--- |
-| **Kinetic** | Velocity & Momentum | Projectile speed, lifespan, wall-bounce retention, **Juggernaut Overdrive**, and **Infinite Momentum** |
-| **Ballistics** | Volume of Fire | Multi-shot spread arcs, stray bonus projectiles, and accelerated auto-fire cadence |
-| **Arsenal** | Special Munitions | Expanded **Nova** blast radius & payload, plus **Phase** quantum tunneling efficiency |
-| **Excavation** | Yield & Prospecting | **Deep Void Battery** bonus Charge, treasure radar detection, **Golden Jackpot**, and late-game homing |
+| **Kinetic** (`20`) | Velocity & Momentum | **Velocity Propulsion**, **Rebound Dynamo**, **Prism-Split Ricochet**, **Resonance Shockwave**, **Juggernaut Overdrive**, and **Infinite Momentum** |
+| **Ballistics** (`20`) | Volume & Automation | **Multi-Barrel Array**, **Spall Fragmentation**, **Void Drone Squadron**, **Turret Command Uplink**, **Bullet Hell Void**, and **Infinite Swarm** |
+| **Arsenal** (`20`) | Explosive Ordnance | **Blast Radius Core**, **Thermobaric Payload**, **Cluster Sub-Munitions**, **Mega-Nova Overcharge**, **Apocalypse Cascade**, and **Infinite Ordnance** |
+| **Excavation** (`20`) | Yield, Phase/Tachyon & Citadel | **Phase Conduit**, **Quantum Tunneling**, **Tachyon Lensing**, **Cargo Magnetics**, **Gravity Vortex**, **Citadel Plating**, **Golden Singularity**, and **Infinite Architect** |
 
 ---
 
@@ -90,10 +102,12 @@ Five ancient **2 × 2** relic clusters lie buried at increasing distances from t
 | **Tap, Click, or** <kbd>Space</kbd> | Fire from the active launch point |
 | **Press, Drag & Release** | Aim and fire in any direction |
 | **Hold Click / Tap / Space** | Auto-fire continuously at your current fire rate |
-| <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> <kbd>4</kbd> | Select **Pulse**, **Nova**, **Phase**, or **Tachyon** |
-| <kbd>Q</kbd> / <kbd>E</kbd> **or Right-Click** | Cycle through available shots |
-| <kbd>T</kbd> **or Turrets** | Toggle turret placement / removal mode |
-| <kbd>Tab</kbd> / <kbd>C</kbd> | Open the **Skill Web** or **Void Codex** |
+| <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> <kbd>4</kbd> <kbd>5</kbd> | Select **Pulse**, **Tachyon**, **Nova**, **Phase**, or **Cluster Bomb** |
+| <kbd>Q</kbd> / <kbd>E</kbd> | Cycle through affordable shots |
+| <kbd>B</kbd> **or Right-Click** | Build, upgrade, move, or repair **Force Field** shields |
+| <kbd>T</kbd> / <kbd>H</kbd> | Place or inspect **Combat Turrets** (`50 Blocks`) or **Repair Turrets** (`120 Blocks`) |
+| **Base HP / Rival AI buttons** | Snap camera directly to **HomeBase** or scout the **Rival Void Citadel** |
+| <kbd>Tab</kbd> / <kbd>C</kbd> | Open the **80-Skill Constellation Web** or **Void Codex** |
 | **Mouse Wheel, Pinch, or** <kbd>+</kbd> <kbd>−</kbd> | Zoom camera in or out (**Map** fits the entire `600 × 360` world) |
 | <kbd>Shift</kbd>**-Drag, Middle-Drag, or Two-Finger Drag** | Pan across the world while zoomed in |
 

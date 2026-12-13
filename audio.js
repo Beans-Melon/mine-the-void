@@ -47,7 +47,9 @@ class MineAudio {
   play(event, data, found) {
     if (this.muted || this.context?.state !== 'running') return;
     const now = this.context.currentTime;
-    if (event === 'mine-blast') {
+    if (event === 'milestone') {
+      [392, 494, 587, 784].forEach((pitch, i) => this.tone(pitch, pitch * 1.01, .24, .085, 'sine', i * .075));
+    } else if (event === 'mine-blast') {
       const pitch = 108 * 2 ** (Math.min(data.depth, 14) / 12);
       this.tone(pitch, pitch * .37, .23, .20, 'triangle');
     } else if (event === 'capacitor') {
@@ -66,16 +68,20 @@ class MineAudio {
       });
     } else if (event === 'hit' && data.mode !== 1 && now - this.lastClick > .038) {
       this.lastClick = now;
-      const pitch = 560 - data.health * 58;
+      const pitch = 360 + 200 * (1 - data.health / Math.max(1, data.maxHealth));
       this.tone(pitch, pitch * .69, .045, .065, 'triangle');
     } else if (event === 'nova' && now - this.lastNova > .09) {
       this.lastNova = now;
-      this.tone(121, 43, .18, .24);
+      this.tone(112 + Math.random() * 18, 43, .18, .18);
+    } else if (event === 'shot' && data.mode !== 2) {
+      const pitch = [680, 170, 0, 1180, 240][data.mode] || 520;
+      this.tone(pitch, pitch * .54, .075, .045, 'triangle');
     } else if (event === 'shot' && data.mode === 2) {
       this.tone(1600, 210, .18, .105, 'triangle');
     } else if (event === 'ricochet' && now - this.lastRicochet > .08) {
       this.lastRicochet = now;
-      this.tone(820, 1450, .10, .09, 'triangle');
+      const pitch = 820 + Math.min(data.streak || 0, 25) * 18;
+      this.tone(pitch, pitch * 1450 / 820, .10, .09, 'triangle');
     } else if (event === 'singularity' || event === 'jackpot') {
       this.tone(115, 42, .22, .19);
       this.tone(680, 1040, .16, .095, 'triangle', .04);

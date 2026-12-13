@@ -11,7 +11,7 @@ const VOID_RELICS = [
     lore: 'The first miners recorded a tone beneath the rock. It had been waiting to be heard.' },
   { id: 'obsidian_lens', name: 'Obsidian Lens', icon: '◉', depth: .39,
     hint: 'Near reach · about two fifths of the way from the center to an edge.',
-    effect: 'Gold cracks can show with three layers remaining instead of two.',
+    effect: 'Reveals buried gold, relic, and anomaly fissures at 55% remaining durability instead of 35%.',
     lore: 'The lens bends light through stone. A seam of gold leaves a fine line in its glass.' },
   { id: 'harmonic_core', name: 'Harmonic Core', icon: '⟐', depth: .58,
     hint: 'Middle reach · a little past halfway from the center to an edge.',

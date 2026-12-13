@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#000000">
+  <title>Play Mine the Void</title>
+  <link rel="icon" type="image/png" href="assets/favicon.png">
+  <link rel="apple-touch-icon" href="assets/void-logo.webp">
+  <link rel="stylesheet" href="style.css">
+  <script src="skillTree.js" defer></script>
+  <script src="buried.js" defer></script>
+  <script src="engine.js" defer></script>
+  <script src="audio.js" defer></script>
+  <script src="skillMenu.js" defer></script>
+  <script src="codexMenu.js" defer></script>
+  <script src="saveTransfer.js" defer></script>
+  <script src="game.js" defer></script>
+  <style>
+    #turret-types:not([hidden]) {display:grid;grid-template-columns:repeat(2,1fr);gap:6px}
+    #turret-types button {color:var(--shot);font-size:.88rem;min-height:38px;background:#101823}
+    #turret-types button[aria-pressed=true] {background:var(--shot);color:#02080e;border-color:var(--shot);font-weight:700}
+  </style>
+<style>#enemy-alert:not([hidden]) + #notice {top:46px}</style>
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-art" aria-hidden="true"></div>
+    <div class="game-brand">
+      <img class="brand-emblem" src="assets/void-logo.webp" width="74" height="74" alt="">
+      <div>
+        <h1>Mine the Void</h1>
+        <p class="creator-credit">by CodeLineCore</p>
+      </div>
+    </div>
+    <div class="actions">
+      <a class="home-link" href="index.html">Home</a>
+      <button id="pause-game" aria-pressed="false">Pause</button>
+      <button id="mute" aria-pressed="false">Sound on</button>
+      <button id="reset">Restart</button>
+    </div>
+  </header>
+  <main>
+    <section class="hud top-bar" aria-label="World status">
+      <div class="progress-group">
+        <div><label for="cleared">Cleared <span id="percent">0%</span><span id="life-bonus"></span></label><span id="pixel-count">0 / 216,000</span></div>
+        <progress id="cleared" value="0" max="216000"></progress>
+      </div>
+      <div><span class="label">Treasure</span><strong class="gold"><span id="treasure-count">0/333</span></strong></div>
+      <div><span class="label">Charge</span><strong id="charge">0</strong></div>
+      <div><span class="label">Blocks</span><strong id="blocks">0</strong></div>
+      <div><span class="label">Base HP</span><button id="home-hp" title="Center on HomeBase">—</button></div>
+      <div><span class="label">Rival AI</span><button id="rival-hp" title="Scout Rival Void Citadel">—</button></div>
+      <button class="codex-trigger" id="open-codex" aria-haspopup="dialog">
+        Codex <kbd>C</kbd> <output id="codex-count">0/5</output>
+      </button>
+    </section>
+    <div class="arena">
+      <canvas id="field" width="900" height="540" tabindex="0" aria-label="Mining field. Click or tap to fire, drag to aim, or hold to auto-fire. Use Space to fire from the keyboard."></canvas>
+      <span id="deployment">CLICK ANYWHERE IN THE VOID TO DEPLOY HOMEBASE</span>
+      <span id="cargo" hidden style="position:absolute;bottom:5px;left:50%;transform:translateX(-50%);font:600 11px Inter,sans-serif;color:#ffd166;background:#030608ed;padding:4px 8px;border-radius:5px;pointer-events:none;white-space:nowrap"></span>
+      <span id="enemy-alert" role="alert" hidden style="position:absolute;top:8px;left:50%;transform:translateX(-50%);z-index:2;pointer-events:none;background:#200605f5;border:1px solid #ff5538;border-radius:5px;padding:6px 10px;color:#ffac86;font:700 12px 'Space Grotesk',sans-serif;white-space:nowrap"></span>
+      <span id="notice" role="status"></span>
+    </div>
+    <section class="hud bottom-bar">
+      <div class="controls-group" aria-label="Shot types">
+        <div class="shot-toolbar">
+          <span id="objective"></span>
+          <div class="zoom-controls" aria-label="Map controls">
+            <button id="fortify" type="button" aria-pressed="false">Fortify · 15</button>
+            <button id="toggle-turrets" type="button" aria-pressed="false" title="Toggle turret placement (T)">Turrets 0/1</button>
+            <button id="repair-turret" type="button" aria-pressed="false" title="Repair turret (H) · 120 Blocks">✚ 120</button>
+            <button id="zoom-out" aria-label="Zoom out">−</button>
+            <button id="zoom-fit" aria-label="Show whole map">Map</button>
+            <button id="zoom-in" aria-label="Zoom in">+</button>
+          </div>
+        </div>
+        <div class="cards shots">
+          <button data-mode="0" aria-pressed="true"><kbd>1</kbd> Pulse <small>Free</small></button>
+          <button data-mode="3" aria-pressed="false" disabled><kbd>2</kbd> Tachyon <small>10 Charge</small></button>
+          <button data-mode="1" aria-pressed="false" disabled><kbd>3</kbd> Nova <small>25 Charge</small></button>
+          <button data-mode="2" aria-pressed="false" disabled><kbd>4</kbd> Phase <small>50 Charge</small></button>
+          <button data-mode="4" aria-pressed="false" title="Cluster Bomb · Unlock Cluster Sub-Munitions in Arsenal" hidden disabled><kbd>5</kbd> Cluster <small>60 Charge</small></button>
+        </div>
+      </div>
+      <button class="skill-trigger" id="open-skills" aria-haspopup="dialog">
+        Skill Web <kbd>Tab</kbd> <output class="gold point-badge" id="points">0</output>
+      </button>
+    </section>
+    <p class="help">Drag to aim · Hold to fire · Pinch or scroll to zoom · Shift-drag to pan · Fire from cleared tiles · Pulse earns Charge on tile breaks</p>
+    <section class="save-controls" aria-label="Save management">
+      <button id="export-save" type="button">Export save</button>
+      <button id="import-save" type="button">Import save</button>
+      <input id="save-file" type="file" accept=".json,application/json" hidden>
+      <span id="save-status" role="status"></span>
+    </section>
+  </main>
+  <dialog id="workshop" aria-labelledby="workshop-title" style="width:min(94vw,390px);background:#060d12;color:white;border:1px solid #28727a;border-radius:14px;padding:20px;box-shadow:0 0 60px #000">
+    <form method="dialog" style="display:grid;gap:12px">
+      <strong style="color:#38f6ff;letter-spacing:.12em" id="workshop-title">TURRET UPGRADES</strong>
+      <span id="workshop-stock"></span>
+      <div id="turret-types" role="group" aria-label="Turret shot type" hidden></div>
+      <button type="button" id="cadence" style="line-height:1.6;height:auto;white-space:pre-line"></button>
+      <button type="button" id="power" style="line-height:1.6;height:auto;white-space:pre-line"></button>
+      <small>Upgrades stay with this turret. Removing it gives no refund.</small>
+      <div style="display:flex;justify-content:space-between">
+        <button type="button" id="scrap" style="color:#ff928b">Remove turret</button>
+        <button autofocus>Done</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="how-to-play" aria-labelledby="guide-title">
+    <form method="dialog">
+      <header><span>MINE THE VOID</span><h2 id="guide-title">How to play</h2></header>
+      <img class="guide-banner" src="assets/rival-battlefield.webp" alt="Cyan HomeBase clashing across dark obsidian voxel rock against the crimson Rival Void Citadel" width="440" height="248">
+      <p>Clear all <strong>216,000 tiles</strong>. Tap anywhere to deploy <strong>HomeBase</strong> (500 HP) and open a 3×3 pocket—while an autonomous <strong>Rival Void Citadel</strong> deploys far across the map under the exact same building rules. After deployment, launch only from cleared ground.</p>
+      <p><strong>Drag to aim</strong> and release to fire. Hold still to fire repeatedly. Pinch or scroll to zoom.</p>
+      <ul aria-label="Shots and base costs">
+        <li data-mode="0"><b>1 · Pulse</b><span>Earn Charge on breaks</span><strong>Free</strong></li>
+        <li data-mode="3"><b>2 · Tachyon</b><span>3.2× velocity ricochets</span><strong>10 Charge</strong></li>
+        <li data-mode="1"><b>3 · Nova</b><span>14 direct · 7 splash</span><strong>25 Charge</strong></li>
+        <li data-mode="2"><b>4 · Phase</b><span>Pierces solid rock</span><strong>50 Charge</strong></li>
+      </ul>
+      <p>Mine <strong class="gold">gold</strong> for upgrade points and open the <strong>80-Skill Constellation Web</strong> (<kbd>Tab</kbd>). Balls carry mined Blocks and Charge back to HomeBase or any edge-linked shield or turret marked with a gold diamond. Void rock scales from 30 HP near HomeBase up to 500 HP in the deep void, with reinforced Encrypted Vaults and explosive Volatile Mines.</p>
+      <details><summary>Base Building &amp; Rival Citadel Siege</summary>
+        <p>Press <kbd>B</kbd> or right-click to build a Force Field shield (15 Blocks + 3 per shield, 600–1,200+ HP). Press <kbd>T</kbd> to deploy Combat Turrets (50 Blocks, up to 10 slots) and switch them between Pulse, Tachyon, Nova, or Phase (50 banked Charge). Press <kbd>H</kbd> or tap <strong>✚ 120</strong> to place Repair Turrets (120 Blocks, no combat slot) that heal adjacent allies every second.</p>
+        <p>Far across the void, the <strong>Rival Citadel</strong> fires its own mining orbs, hauls cargo to its linked base network, builds Force Fields, deploys and upgrades turrets, and switches weapon types using its own mined Blocks and Charge. Raid and breach its core to force a <strong>Citadel Reboot</strong>—plundering 50% of its banked Blocks and Charge plus <strong>+3 Upgrade Points</strong>! Tap <strong>Base HP</strong> or <strong>Rival AI</strong> in the top bar anytime to snap your camera between bases.</p>
+      </details>
+      <button id="start-mining" autofocus>Start mining</button>
+    </form>
+  </dialog>
+  <dialog id="skill-dialog" aria-labelledby="skill-title">
+    <div class="skill-shell">
+      <header class="skill-heading">
+        <div class="skill-balance"><span class="gold" title="Mine gold for upgrade points. Charge pays for shots."><output id="skill-points">0</output> upgrade points</span><button id="respec" type="button">Reset Void (Free)</button></div>
+        <h2 id="skill-title">Mine the Void <span>4 constellations · 80 skills</span></h2>
+        <button id="skill-close" type="button">Close <kbd>Esc</kbd></button>
+      </header>
+      <nav id="skill-jumps" aria-label="Constellations"></nav>
+      <div class="skill-workspace">
+        <section class="skill-map" aria-label="Radial skill map">
+          <canvas id="skill-canvas" tabindex="0" aria-label="Skill web. Use the arrow keys to select a skill and Enter to allocate a rank."></canvas>
+          <div class="skill-search-tools">
+            <input id="skill-search" type="search" placeholder="Search skills" aria-label="Search skills">
+            <output id="skill-results" aria-live="polite"></output>
+          </div>
+          <div class="skill-zoom">
+            <button id="skill-zoom-in" type="button" aria-label="Zoom in">+</button>
+            <button id="skill-overview" type="button" aria-label="Center map">◎</button>
+            <button id="skill-zoom-out" type="button" aria-label="Zoom out">−</button>
+            <output id="skill-zoom-value"></output>
+          </div>
+          <label class="skill-filter"><input id="skill-affordable" type="checkbox"> Affordable only</label>
+        </section>
+        <section class="skill-inspector" aria-label="Selected skill">
+          <label class="skill-purchases">Choose a skill <select id="skill-picker"></select></label>
+          <p id="skill-badge"></p>
+          <h3 id="skill-inspector-name"></h3>
+          <p id="skill-rank"></p>
+          <p id="skill-description"></p>
+          <dl><dt>Current</dt><dd id="skill-current"></dd><dt>Next rank</dt><dd id="skill-next"></dd></dl>
+          <div id="skill-prerequisites"></div>
+        </section>
+      </div>
+      <footer class="skill-purchase-bar">
+        <div>
+          <p id="skill-requirements"></p>
+        </div>
+        <div class="skill-purchases">
+          <button id="skill-allocate" type="button">Allocate rank</button>
+          <button id="skill-allocate-max" type="button" title="Shift-click a skill to buy all affordable ranks">Buy max</button>
+        </div>
+        <p id="skill-purchase-status" role="status"></p>
+      </footer>
+    </div>
+  </dialog>
+  <dialog id="codex-dialog" aria-labelledby="codex-title">
+    <div class="codex-shell">
+      <header class="skill-heading">
+        <h2 id="codex-title">Void Codex</h2>
+        <button id="close-codex" autofocus>Close <kbd>Esc</kbd></button>
+      </header>
+      <div id="codex-list" class="codex-list"></div>
+    </div>
+  </dialog>
+</body>
+</html>

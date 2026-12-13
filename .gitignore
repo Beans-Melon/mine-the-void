@@ -1,0 +1,7 @@
+scratch/
+dist/
+__pycache__/
+*.zip
+LOGO/
+.DS_Store
+Thumbs.db
